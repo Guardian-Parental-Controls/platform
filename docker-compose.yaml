@@ -9,8 +9,10 @@ services:
       # Set your timezone (e.g., America/New_York, Europe/London, America/Los_Angeles)
       # See: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
       - TZ=UTC
-      # Pre-shared key/token for the websocket client agents
+      # Pre-shared key/token for the websocket client agents. Replace this before exposing the service.
       - AGENT_TOKEN=super-secure-pre-shared-agent-token
+      # Local admin password. If unset, the server generates one and prints it once at startup.
+      # - INITIAL_ADMIN_PASSWORD=
       # OIDC Configuration (Keycloak/Authentik/OIDC Single Sign-On)
       # - OIDC_ISSUER_URL=https://keycloak.example.com/realms/myrealm
       # - OIDC_CLIENT_ID=timekpr-webui
@@ -35,6 +37,7 @@ services:
       - timekpr_data:/app/instance
     environment:
       - TZ=UTC
+      # Replace this before exposing the service. Must match the web service token.
       - AGENT_TOKEN=super-secure-pre-shared-agent-token
       # - OIDC_ISSUER_URL=https://keycloak.example.com/realms/myrealm
       # - OIDC_CLIENT_ID=timekpr-webui

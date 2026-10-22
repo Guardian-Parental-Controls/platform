@@ -38,7 +38,11 @@ def test_safe_requests_post_rejects_redirect_response():
     redirect_response.headers = {'Location': 'https://other.example/hook'}
 
     with patch('src.common.url_safety.validate_safe_outbound_url', return_value='https://hooks.example/alert'):
-        with patch('requests.post', return_value=redirect_response):
-            with pytest.raises(ValueError, match='redirects are not allowed'):
-                safe_requests_post('https://hooks.example/alert', data='{}')
+        with patch(
+            'src.common.url_safety.socket.getaddrinfo',
+            return_value=[(2, 1, 6, '', ('93.184.216.34', 0))],
+        ):
+            with patch('requests.post', return_value=redirect_response):
+                with pytest.raises(ValueError, match='redirects are not allowed'):
+                    safe_requests_post('https://hooks.example/alert', data='{}')
 

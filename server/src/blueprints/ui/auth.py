@@ -142,10 +142,13 @@ def oidc_callback():
         }
         
         # Store token information and configure permanent session for OIDC
-        session['oidc_access_token'] = access_token
-        if refresh_token:
-            session['oidc_refresh_token'] = refresh_token
-        session['oidc_token_expires_at'] = time.time() + expires_in
+        from src.auth.session_lifecycle import remember_oidc_tokens
+        remember_oidc_tokens(
+            session,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_at=time.time() + expires_in,
+        )
         session.permanent = True
 
         # Look up or create ParentAccount

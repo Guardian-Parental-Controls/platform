@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections import defaultdict
 from threading import Lock
@@ -13,10 +14,17 @@ _buckets: dict[str, list[float]] = defaultdict(list)
 
 
 def _client_ip() -> str:
-    forwarded = (request.headers.get('X-Forwarded-For') or '').strip()
-    if forwarded:
-        return forwarded.split(',')[0].strip()
-    return request.remote_addr or 'unknown'
+    remote = request.remote_addr or 'unknown'
+    trusted = {
+        item.strip()
+        for item in os.environ.get('TRUSTED_PROXY_IPS', '').split(',')
+        if item.strip()
+    }
+    if remote in trusted:
+        forwarded = (request.headers.get('X-Forwarded-For') or '').strip()
+        if forwarded:
+            return forwarded.split(',')[0].strip()
+    return remote
 
 
 def rate_limit(key: str, *, limit: int, window_seconds: int) -> None:

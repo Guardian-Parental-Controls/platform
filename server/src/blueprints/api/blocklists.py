@@ -234,12 +234,14 @@ def update_user_blocklists(user_id):
         if raw_id.strip().isdigit()
     }
 
+    from src.common.helpers import blocklist_visible
     valid_sources = {
         source.id: source
         for source in BlocklistSource.query.filter(
             BlocklistSource.id.in_(selected_ids),
             BlocklistSource.is_enabled.is_(True),
         ).all()
+        if blocklist_visible(source, user.household_id)
     } if selected_ids else {}
 
     if selected_ids and len(valid_sources) != len(selected_ids):
@@ -344,8 +346,14 @@ def subscribe_preset_users():
         if raw_id.strip().isdigit()
     }
 
-    # Fetch all active users to reconcile subscriptions for this preset
-    all_users = ManagedUser.query.all()
+    from src.common.helpers import accessible_household_ids, require_household_admin
+    require_household_admin()
+    households = accessible_household_ids()
+    user_query = ManagedUser.query
+    if households is not None:
+        user_query = user_query.filter(ManagedUser.household_id.in_(households))
+    all_users = user_query.all()
+    submitted_user_ids &= {user.id for user in all_users}
     
     try:
         for user in all_users:

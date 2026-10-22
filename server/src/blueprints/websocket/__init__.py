@@ -1,7 +1,9 @@
 import json
 import logging
+import os
 import secrets
 import threading
+import time
 from datetime import datetime, timezone
 from flask import Blueprint, request
 from simple_websocket.errors import ConnectionClosed
@@ -71,6 +73,27 @@ def _release_db_session():
         db.session.remove()
     except (RuntimeError, TypeError, ValueError, SQLAlchemyError):
         _LOGGER.debug("Could not release websocket database session", exc_info=True)
+
+
+def _apply_hello_metadata(device, hello_msg, system_hostname, remote_ip):
+    """Persist hello metadata only for a newly created or authenticated device."""
+    if "system_hostname" in hello_msg:
+        device.system_hostname = system_hostname
+    device.system_ip = remote_ip
+    policy_hint_system_ids = set()
+    linux_users = hello_msg.get("linux_users")
+    if linux_users is not None:
+        device.linux_users_json = json.dumps(linux_users)
+        from src.user.manager import sync_mapping_linux_uids_from_device
+        policy_hint_system_ids = sync_mapping_linux_uids_from_device(device)
+    update_device_push_metadata(device, hello_msg)
+    hardware_oem = hello_msg.get("hardware_oem")
+    if isinstance(hardware_oem, str) and hardware_oem.strip():
+        device.hardware_oem = hardware_oem.strip().lower()[:32]
+    hardware_oem_model = hello_msg.get("hardware_oem_model")
+    if isinstance(hardware_oem_model, str) and hardware_oem_model.strip():
+        device.hardware_oem_model = hardware_oem_model.strip()[:128]
+    return policy_hint_system_ids
 
 
 def ws_agent_handler(ws):
@@ -153,6 +176,7 @@ def ws_agent_handler(ws):
             with app.app_context():
                 device = AgentDevice.query.get(system_id)
                 
+                defer_hello_metadata = False
                 if not device:
                     # Look up household by enrollment token
                     from src.models import Household
@@ -164,11 +188,21 @@ def ws_agent_handler(ws):
                     if not household and expected_reg_token and reg_token == expected_reg_token:
                         household = Household.query.first()
 
-                    # Open registration mode (no REGISTRATION_TOKEN configured) →
-                    # assign to the first household, creating one if needed.
-                    # This preserves single-tenant backward compatibility and
-                    # handles fresh installations / test environments gracefully.
-                    if not household and not expected_reg_token:
+                    if (
+                        not household
+                        and not expected_reg_token
+                        and os.environ.get('GUARDIAN_ALLOW_OPEN_REGISTRATION', '').strip().lower()
+                        in {'1', 'true', 'yes', 'on'}
+                    ):
+                        pending_devices = AgentDevice.query.filter_by(status='pending').count()
+                        if pending_devices >= int(os.environ.get('GUARDIAN_MAX_PENDING_DEVICES', '25')):
+                            _LOGGER.warning("Registration rejected: pending device limit reached")
+                            ws.send(json.dumps({
+                                "type": "auth_result",
+                                "success": False,
+                                "message": "Pending device limit reached",
+                            }))
+                            return
                         household = Household.query.first()
                         if not household:
                             household = Household(
@@ -176,8 +210,8 @@ def ws_agent_handler(ws):
                                 enrollment_token=secrets.token_hex(16),
                             )
                             db.session.add(household)
-                            db.session.commit()  # Commit immediately to get household.id cleanly
-                            _LOGGER.info("Auto-created default household for open-registration mode")
+                            db.session.commit()
+                            _LOGGER.info("Auto-created default household for explicit open-registration mode")
 
                     if not household:
                         _LOGGER.warning(
@@ -201,26 +235,13 @@ def ws_agent_handler(ws):
                         remote_ip,
                     )
                 else:
-                    if "system_hostname" in hello_msg:
-                        device.system_hostname = system_hostname
-                    device.system_ip = remote_ip
+                    defer_hello_metadata = True
 
-                # Update synced linux users list for all connections
-                linux_users = hello_msg.get("linux_users")
                 policy_hint_system_ids = set()
-                if linux_users is not None:
-                    device.linux_users_json = json.dumps(linux_users)
-                    from src.user.manager import sync_mapping_linux_uids_from_device
-                    policy_hint_system_ids = sync_mapping_linux_uids_from_device(device)
-
-                update_device_push_metadata(device, hello_msg)
-
-                hardware_oem = hello_msg.get("hardware_oem")
-                if isinstance(hardware_oem, str) and hardware_oem.strip():
-                    device.hardware_oem = hardware_oem.strip().lower()[:32]
-                hardware_oem_model = hello_msg.get("hardware_oem_model")
-                if isinstance(hardware_oem_model, str) and hardware_oem_model.strip():
-                    device.hardware_oem_model = hardware_oem_model.strip()[:128]
+                if not defer_hello_metadata:
+                    policy_hint_system_ids = _apply_hello_metadata(
+                        device, hello_msg, system_hostname, remote_ip
+                    )
                 
                 db.session.commit()
 
@@ -247,9 +268,10 @@ def ws_agent_handler(ws):
 
             if pending_approval:
                 try:
-                    while True:
+                    deadline = time.time() + 600
+                    while time.time() < deadline:
                         _release_db_session()
-                        msg = ws.receive()
+                        msg = ws.receive(timeout=30)
                         if not msg:
                             break
                 except (OSError, RuntimeError, ValueError):
@@ -349,6 +371,24 @@ def ws_agent_handler(ws):
                     if device is None:
                         _LOGGER.warning("Device %s disappeared during authentication handshake", system_id)
                         return
+
+                    policy_hint_system_ids = _apply_hello_metadata(
+                        device, hello_msg, system_hostname, remote_ip
+                    )
+                    db.session.commit()
+                    if policy_hint_system_ids:
+                        try:
+                            task_manager.notify_domain_policy_hint(
+                                device.household_id,
+                                system_ids=policy_hint_system_ids,
+                                reason='mapping_uid_updated',
+                            )
+                        except Exception:
+                            _LOGGER.debug(
+                                "Could not notify domain policy after uid sync for %s",
+                                system_id,
+                                exc_info=True,
+                            )
                         
                     AgentConnectionManager.register(system_id, ws, remote_ip)
                     auth_result = {

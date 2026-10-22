@@ -65,6 +65,8 @@ def update_android_device_policy(system_id):
     device, error_response = _get_device_or_404(system_id)
     if error_response is not None:
         return error_response
+    from src.common.helpers import check_parent_device_admin_access
+    check_parent_device_admin_access(system_id)
 
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
@@ -254,7 +256,8 @@ def validate_apk_url(system_id):
     try:
         while hops < max_hops:
             try:
-                response = requests.get(current_url, stream=True, timeout=15, allow_redirects=False)
+                from src.common.url_safety import safe_requests_get
+                response = safe_requests_get(current_url, stream=True, timeout=15)
             except requests.RequestException as e:
                 return jsonify({'success': False, 'message': f'Failed to request APK URL: {str(e)}'}), 400
 

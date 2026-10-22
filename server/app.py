@@ -236,6 +236,7 @@ def _refresh_oidc_tokens():
     from src.auth.session_lifecycle import (
         OidcRefreshOutcome,
         clear_oidc_session,
+        get_oidc_refresh_token,
         refresh_oidc_session_tokens,
     )
 
@@ -246,7 +247,7 @@ def _refresh_oidc_tokens():
     if request.path.startswith('/static/') or request.path == '/sw.js' or request.path == '/logout':
         return
 
-    if not session.get('logged_in') or not session.get('oidc_refresh_token'):
+    if not session.get('logged_in') or not get_oidc_refresh_token(session):
         return
 
     outcome = refresh_oidc_session_tokens(session, oidc_helper)
@@ -394,7 +395,14 @@ def enforce_household_isolation():
             mapping = ManagedUserDeviceMap.query.get(mapping_id)
             if not mapping:
                 abort(404)
-            if not parent_has_access_to_child(parent_id, mapping.managed_user_id, 'can_view_screentime'):
+            mapping_perm = 'can_view_screentime'
+            if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+                path = request.path
+                if any(part in path for part in ['/schedule', '/limits', '/screentime', '/pause', '/add-time', '/intervals', '/tamper']):
+                    mapping_perm = 'can_manage_screentime'
+                else:
+                    mapping_perm = 'can_manage_policies'
+            if not parent_has_access_to_child(parent_id, mapping.managed_user_id, mapping_perm):
                 abort(403)
             if not parent_has_access_to_device(parent_id, mapping.system_id):
                 abort(403)
@@ -654,8 +662,12 @@ def _ensure_database_schema(migrations_dir):
 def _init_admin_password():
     try:
         if not Settings.get_value('admin_password_hash', None) and not Settings.get_value('admin_password', None):
-            Settings.set_admin_password('admin')
-            _LOGGER.info("Admin password initialized")
+            initial_password = os.environ.get('INITIAL_ADMIN_PASSWORD', '').strip() or secrets.token_urlsafe(18)
+            Settings.set_admin_password(initial_password)
+            _LOGGER.warning(
+                "Initial admin password generated for username 'admin'. Change it after first login."
+            )
+            print(f"INITIAL ADMIN PASSWORD: {initial_password}", flush=True)
     except Exception as exc:
         _LOGGER.warning("Warning: Could not initialize admin password: %s", exc)
 

@@ -1,5 +1,6 @@
 import os
 import logging
+import re
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, send_from_directory, current_app, session
 import dateutil.parser
@@ -115,6 +116,9 @@ def _persist_video_logs(device, mapping, logs, platform):
         video_id = entry.get('video_id')
         title = entry.get('title')
         if not video_id or not title:
+            continue
+        video_id = str(video_id)
+        if not re.fullmatch(r'[A-Za-z0-9_-]{6,25}', video_id):
             continue
 
         watched_at_str = entry.get('watched_at')

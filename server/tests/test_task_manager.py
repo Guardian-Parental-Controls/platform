@@ -1167,6 +1167,10 @@ def test_task_manager_delivers_pending_alerts(app, db_session):
 
     with app.app_context(), \
          patch('src.common.url_safety.is_safe_outbound_url', return_value=True), \
+         patch(
+             'src.common.url_safety.socket.getaddrinfo',
+             return_value=[(2, 1, 6, '', ('93.184.216.34', 0))],
+         ), \
          patch('src.common.tasks.requests.post', return_value=DummyResponse()) as mock_post:
         manager._deliver_pending_alerts()
 
@@ -1211,6 +1215,10 @@ def test_task_manager_retries_failed_alert_deliveries(app, db_session):
 
     with app.app_context(), \
          patch('src.common.url_safety.is_safe_outbound_url', return_value=True), \
+         patch(
+             'src.common.url_safety.socket.getaddrinfo',
+             return_value=[(2, 1, 6, '', ('93.184.216.34', 0))],
+         ), \
          patch('src.common.tasks.requests.post', side_effect=RuntimeError('boom')):
         manager._deliver_pending_alerts()
 

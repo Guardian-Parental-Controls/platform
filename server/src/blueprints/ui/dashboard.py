@@ -110,6 +110,8 @@ def admin_settings():
     if not session.get('logged_in'):
         flash_t('flash.auth.login_required', 'warning')
         return redirect(url_for('ui_auth.login'))
+    from src.common.helpers import require_household_admin
+    require_household_admin()
 
     if request.method == 'POST':
         form_name = (request.form.get('form_name') or '').strip()

@@ -311,7 +311,69 @@ def device_route_requires_admin(path: str, method: str) -> bool:
         return True
     if method in {'PUT', 'POST'} and 'screenshot-settings' in normalized:
         return True
+    if method in {'PUT', 'POST', 'PATCH'} and 'android-device-policy' in normalized:
+        return True
     return False
+
+
+def accessible_household_ids():
+    """Household ids visible to the session, or None for local-admin mode."""
+    from src.models import HouseholdParentMembership
+
+    parent_id = resolve_session_parent_id()
+    if not parent_id:
+        return None
+    return {
+        row.household_id
+        for row in HouseholdParentMembership.query.filter_by(parent_account_id=parent_id).all()
+    }
+
+
+def parent_is_household_admin() -> bool:
+    """True for local admin mode or a household owner/administrator."""
+    from src.models import HouseholdParentMembership
+
+    parent_id = resolve_session_parent_id()
+    if not parent_id:
+        return True
+    memberships = HouseholdParentMembership.query.filter_by(parent_account_id=parent_id).all()
+    return any(
+        (membership.permissions_json or {}).get('is_owner')
+        or (membership.permissions_json or {}).get('is_admin')
+        for membership in memberships
+    )
+
+
+def require_household_admin():
+    """Abort unless the caller may manage global household settings."""
+    from flask import abort
+
+    if not parent_is_household_admin():
+        abort(403)
+
+
+def blocklist_visible(source, household_id=None) -> bool:
+    households = accessible_household_ids()
+    if households is None:
+        return True
+    if getattr(source, 'is_marketplace', False):
+        return True
+    source_household = getattr(source, 'household_id', None)
+    if source_household is None:
+        return household_id in households if household_id is not None else False
+    return source_household in households
+
+
+def blocklist_mutable(source, household_id) -> bool:
+    if getattr(source, 'is_marketplace', False):
+        return False
+    households = accessible_household_ids()
+    if households is None:
+        return True
+    source_household = getattr(source, 'household_id', None)
+    if source_household is None:
+        return False
+    return source_household == household_id and source_household in households
 
 
 def check_parent_child_access(child_id: int, required_perm: str = None):

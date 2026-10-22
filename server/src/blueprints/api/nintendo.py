@@ -150,6 +150,8 @@ def authenticate_nintendo():
     """Complete the authentication process using the pasted redirect URL."""
     if not session.get('logged_in'):
         return jsonify({'success': False, 'message': 'Not authenticated'}), 401
+    from src.common.helpers import require_household_admin
+    require_household_admin()
 
     payload = request.get_json() or {}
     response_url = payload.get('response_url')

@@ -508,16 +508,27 @@
     }
 
     // Helper to create a single history item card
+    function safeHistoryUrl(value) {
+        try {
+            const parsed = new URL(value || '');
+            return parsed.protocol === 'https:' ? parsed.href : '#';
+        } catch (e) {
+            return '#';
+        }
+    }
+
     function createHistoryItemElement(item) {
         const card = document.createElement('div');
+        const safeUrl = safeHistoryUrl(item.url);
         
         if (item.type === 'youtube' || item.type === 'tiktok') {
             const durationFormatted = formatDuration(item.duration_seconds);
             const watchedAtFormatted = formatDateTime(item.timestamp);
             const isTiktok = item.type === 'tiktok';
-            const thumbnailUrl = isTiktok
+            const videoId = /^[A-Za-z0-9_-]{6,25}$/.test(item.video_id || '') ? item.video_id : '';
+            const thumbnailUrl = isTiktok || !videoId
                 ? '/static/img/video_placeholder.png'
-                : `https://img.youtube.com/vi/${item.video_id}/mqdefault.jpg`;
+                : `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`;
 
             card.className = `history-feed-item p-3 border-bottom d-flex gap-3 align-items-start interactive-inspect-row cursor-pointer ${isTiktok ? 'border-tiktok' : 'border-youtube'}`;
             card.setAttribute('data-inspect-type', 'channel');
@@ -531,7 +542,7 @@
                 </div>
                 <div class="flex-grow-1 min-w-0">
                     <h6 class="mb-1 fw-bold text-truncate-2">
-                        <a href="${item.url}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-body hover-underline">
+                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-body hover-underline">
                             ${escapeHtml(item.title)}
                         </a>
                     </h6>
@@ -561,7 +572,7 @@
                 </div>
                 <div class="flex-grow-1 min-w-0">
                     <h6 class="mb-1 fw-bold text-truncate-2">
-                        <a href="${item.url}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-body hover-underline">
+                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-body hover-underline">
                             ${escapeHtml(item.title)}
                         </a>
                     </h6>
@@ -586,7 +597,7 @@
                 </div>
                 <div class="flex-grow-1 min-w-0">
                     <h6 class="mb-1 fw-bold text-truncate-2">
-                        <a href="${item.url}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-body hover-underline">
+                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-decoration-none text-body hover-underline">
                             ${escapeHtml(item.title)}
                         </a>
                     </h6>

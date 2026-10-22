@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import time
 from enum import Enum
+from threading import Lock
 
 from src.common.oidc import OIDCRefreshError
 
 _LOGGER = logging.getLogger(__name__)
+_token_lock = Lock()
+_oidc_tokens: dict[str, dict] = {}
 
 WARN_SECONDS_DEFAULT = 300
 OIDC_REFRESH_WINDOW_SECONDS = 60
@@ -50,8 +54,45 @@ def _refresh_backoff_seconds() -> int:
     return int(os.environ.get('OIDC_REFRESH_BACKOFF_SECONDS', '300'))
 
 
+def remember_oidc_tokens(session, *, access_token, refresh_token, expires_at) -> None:
+    """Keep OIDC tokens in server memory and store only an opaque id in the cookie."""
+    token_id = session.get('oidc_token_id') or secrets.token_urlsafe(32)
+    with _token_lock:
+        _oidc_tokens[token_id] = {
+            'access_token': access_token,
+            'refresh_token': refresh_token,
+        }
+    session['oidc_token_id'] = token_id
+    session['oidc_token_expires_at'] = expires_at
+    session.pop('oidc_access_token', None)
+    session.pop('oidc_refresh_token', None)
+    session.modified = True
+
+
+def get_oidc_refresh_token(session):
+    legacy_refresh = session.get('oidc_refresh_token')
+    legacy_access = session.get('oidc_access_token')
+    if legacy_refresh or legacy_access:
+        remember_oidc_tokens(
+            session,
+            access_token=legacy_access,
+            refresh_token=legacy_refresh,
+            expires_at=get_oidc_expires_at(session) or (time.time() + 3600),
+        )
+    token_id = session.get('oidc_token_id')
+    with _token_lock:
+        record = _oidc_tokens.get(token_id) or {}
+    return record.get('refresh_token')
+
+
+def peek_oidc_tokens(session) -> dict:
+    token_id = session.get('oidc_token_id')
+    with _token_lock:
+        return dict(_oidc_tokens.get(token_id) or {})
+
+
 def _should_attempt_oidc_refresh(session, *, force: bool) -> bool:
-    if not session.get('logged_in') or not session.get('oidc_refresh_token'):
+    if not session.get('logged_in') or not get_oidc_refresh_token(session):
         return False
 
     refresh_retry_after = session.get('oidc_refresh_retry_after')
@@ -66,12 +107,14 @@ def _should_attempt_oidc_refresh(session, *, force: bool) -> bool:
 
 
 def _apply_refreshed_tokens(session, new_tokens: dict) -> None:
-    session['oidc_access_token'] = new_tokens.get('access_token')
-    if new_tokens.get('refresh_token'):
-        session['oidc_refresh_token'] = new_tokens.get('refresh_token')
-    session['oidc_token_expires_at'] = time.time() + new_tokens.get('expires_in', 3600)
+    current = peek_oidc_tokens(session)
+    remember_oidc_tokens(
+        session,
+        access_token=new_tokens.get('access_token'),
+        refresh_token=new_tokens.get('refresh_token') or current.get('refresh_token'),
+        expires_at=time.time() + new_tokens.get('expires_in', 3600),
+    )
     session.pop('oidc_refresh_retry_after', None)
-    session.modified = True
 
 
 def refresh_oidc_session_tokens(session, oidc_helper, *, force: bool = False) -> OidcRefreshOutcome:
@@ -79,7 +122,7 @@ def refresh_oidc_session_tokens(session, oidc_helper, *, force: bool = False) ->
     if not _should_attempt_oidc_refresh(session, force=force):
         return OidcRefreshOutcome.SKIPPED
 
-    refresh_token = session['oidc_refresh_token']
+    refresh_token = get_oidc_refresh_token(session)
     try:
         new_tokens = oidc_helper.refresh_access_token(refresh_token)
         _apply_refreshed_tokens(session, new_tokens)
@@ -104,6 +147,10 @@ def refresh_oidc_session_tokens(session, oidc_helper, *, force: bool = False) ->
 
 
 def clear_oidc_session(session) -> None:
+    token_id = session.pop('oidc_token_id', None)
+    if token_id:
+        with _token_lock:
+            _oidc_tokens.pop(token_id, None)
     session.pop('oidc_refresh_retry_after', None)
     session.pop('logged_in', None)
     session.pop('user', None)
@@ -121,7 +168,7 @@ def extend_parent_session(session, oidc_helper) -> tuple[bool, str | None]:
     if not session.get('logged_in'):
         return False, 'not_authenticated'
 
-    if not session.get('oidc_refresh_token'):
+    if not get_oidc_refresh_token(session):
         session.modified = True
         return True, None
 

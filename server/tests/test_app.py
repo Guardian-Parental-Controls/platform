@@ -164,8 +164,12 @@ def test_oidc_session_token_refresh(client, db_session):
             mock_refresh.assert_called_once_with('refresh-token-xyz')
             
             with client.session_transaction() as sess:
-                assert sess['oidc_access_token'] == 'new-access-token-abc'
-                assert sess['oidc_refresh_token'] == 'new-refresh-token-123'
+                from src.auth.session_lifecycle import peek_oidc_tokens
+                tokens = peek_oidc_tokens(sess)
+                assert 'oidc_access_token' not in sess
+                assert 'oidc_refresh_token' not in sess
+                assert tokens['access_token'] == 'new-access-token-abc'
+                assert tokens['refresh_token'] == 'new-refresh-token-123'
                 assert sess['oidc_token_expires_at'] > time.time() + 500
 
         # 3. Token EXPIRED, Definitive Revocation (Logs user out)
@@ -220,8 +224,9 @@ def test_oidc_session_token_refresh(client, db_session):
             mock_refresh.assert_called_once()
             
             with client.session_transaction() as sess:
+                from src.auth.session_lifecycle import peek_oidc_tokens
                 assert sess.get('logged_in')
-                assert sess['oidc_access_token'] == 'old-access-token'
+                assert peek_oidc_tokens(sess)['access_token'] == 'old-access-token'
                 assert sess.get('oidc_refresh_retry_after', 0) > time.time()
 
         # 5. Transient failure within backoff window skips another refresh attempt
@@ -252,7 +257,10 @@ def test_session_extend_endpoint(client, db_session):
         mock_refresh.assert_called_once_with('refresh-token-xyz')
 
         with client.session_transaction() as sess:
-            assert sess['oidc_access_token'] == 'extended-access-token'
+            from src.auth.session_lifecycle import peek_oidc_tokens
+            assert 'oidc_access_token' not in sess
+            assert 'oidc_refresh_token' not in sess
+            assert peek_oidc_tokens(sess)['access_token'] == 'extended-access-token'
             assert sess['oidc_token_expires_at'] > time.time() + 3500
 
 
@@ -838,7 +846,8 @@ def test_rest_apis(client, db_session):
     res = client.post('/restart-tasks', follow_redirects=True)
     assert b"restarted" in res.data
 
-def test_websocket_handler(app, db_session):
+def test_websocket_handler(app, db_session, monkeypatch):
+    monkeypatch.setenv('GUARDIAN_ALLOW_OPEN_REGISTRATION', '1')
     from simple_websocket.errors import ConnectionClosed
 
     class DisconnectBeforeHelloWS(MockWS):
@@ -894,7 +903,8 @@ def test_websocket_handler(app, db_session):
     assert pending_device.system_hostname == "kids-pc"
 
 
-def test_websocket_handshake_saves_linux_users(app, db_session):
+def test_websocket_handshake_saves_linux_users(app, db_session, monkeypatch):
+    monkeypatch.setenv('GUARDIAN_ALLOW_OPEN_REGISTRATION', '1')
     from app import ws_agent_handler
     
     users_payload = [
@@ -1146,6 +1156,7 @@ def test_websocket_handler_accepts_mismatched_agent_on_dev_server(app, db_sessio
     import app as app_module
     from app import ws_agent_handler
 
+    monkeypatch.setenv('GUARDIAN_ALLOW_OPEN_REGISTRATION', '1')
     monkeypatch.setattr(app_module, '__version__', 'v0.0.0-dev')
 
     ws_dev = MockWS([json.dumps({
@@ -1165,6 +1176,7 @@ def test_websocket_handler_version_checking(app, db_session, monkeypatch):
     import app as app_module
     from app import ws_agent_handler
 
+    monkeypatch.setenv('GUARDIAN_ALLOW_OPEN_REGISTRATION', '1')
     monkeypatch.setattr(app_module, '__version__', '1.0.0')
 
     def _mock_status(platform, agent_version, server_version):

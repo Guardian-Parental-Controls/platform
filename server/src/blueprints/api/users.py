@@ -1051,11 +1051,16 @@ def block_item(user_id):
                     is_enabled=True,
                     content_revision=compute_source_revision([])
                 )
+                source.household_id = user.household_id
                 db.session.add(source)
                 db.session.flush()
 
         if not source:
             return jsonify({'success': False, 'message': 'Invalid blocklist selection'}), 400
+
+        from src.common.helpers import blocklist_mutable
+        if not blocklist_mutable(source, user.household_id):
+            return jsonify({'success': False, 'message': 'Not authorized for this blocklist'}), 403
 
         if source.source_type != BlocklistSource.TYPE_MANUAL:
             return jsonify({'success': False, 'message': 'Can only add domains to manual shield lists.'}), 400
@@ -1133,7 +1138,12 @@ def get_manual_blocklists():
         return jsonify({'success': False, 'message': 'Not authenticated'}), 401
 
     from src.models import BlocklistSource
-    sources = BlocklistSource.query.filter_by(source_type=BlocklistSource.TYPE_MANUAL).all()
+    from src.common.helpers import accessible_household_ids
+    households = accessible_household_ids()
+    query = BlocklistSource.query.filter_by(source_type=BlocklistSource.TYPE_MANUAL)
+    if households is not None:
+        query = query.filter(BlocklistSource.household_id.in_(households))
+    sources = query.all()
     return jsonify({
         'success': True,
         'sources': [{

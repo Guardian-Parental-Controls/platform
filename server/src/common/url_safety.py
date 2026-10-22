@@ -2,7 +2,61 @@
 
 import ipaddress
 import socket
+import threading
 from urllib.parse import urlparse
+
+_pin = threading.local()
+_original_create_connection = None
+
+
+def _install_connection_pin():
+    global _original_create_connection
+    if _original_create_connection is not None:
+        return
+    from urllib3.util import connection as urllib3_connection
+
+    _original_create_connection = urllib3_connection.create_connection
+
+    def _pinned_create_connection(address, *args, **kwargs):
+        host, port = address
+        if getattr(_pin, 'host', None) == host and getattr(_pin, 'ip', None):
+            address = (_pin.ip, port)
+        return _original_create_connection(address, *args, **kwargs)
+
+    urllib3_connection.create_connection = _pinned_create_connection
+
+
+def _validated_ip(url: str) -> str:
+    parsed = urlparse(url)
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError('URL did not resolve to a public address')
+    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+    addresses = []
+    try:
+        results = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError('URL did not resolve to a public address') from exc
+    for *_, sockaddr in results:
+        ip = sockaddr[0]
+        if _ip_is_blocked(ip):
+            raise ValueError('URL resolves to a private or internal address')
+        addresses.append(ip)
+    if not addresses:
+        raise ValueError('URL did not resolve to a public address')
+    return addresses[0]
+
+
+def _pinned_call(func, url: str, **kwargs):
+    _install_connection_pin()
+    parsed = urlparse(url)
+    _pin.host = parsed.hostname
+    _pin.ip = _validated_ip(url)
+    try:
+        return func(url, **kwargs)
+    finally:
+        _pin.host = None
+        _pin.ip = None
 
 _BLOCKED_HOSTNAMES = frozenset({
     'localhost',
@@ -85,7 +139,8 @@ def safe_requests_get(
     hops = 0
 
     while hops < max_hops:
-        response = requests.get(
+        response = _pinned_call(
+            requests.get,
             current_url,
             headers=headers,
             timeout=timeout,
@@ -119,7 +174,8 @@ def safe_requests_post(
 
     kwargs.pop('allow_redirects', None)
     validated_url = validate_safe_outbound_url(url)
-    response = requests.post(
+    response = _pinned_call(
+        requests.post,
         validated_url,
         headers=headers,
         data=data,

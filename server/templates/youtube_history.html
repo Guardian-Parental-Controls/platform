@@ -452,8 +452,9 @@
         state.history.forEach(item => {
             const durationFormatted = formatDuration(item.duration_seconds);
             const watchedAtFormatted = formatDateTime(item.watched_at);
-            const videoUrl = `https://www.youtube.com/watch?v=${item.video_id}`;
-            const thumbnailUrl = `https://img.youtube.com/vi/${item.video_id}/mqdefault.jpg`;
+            const videoId = /^[A-Za-z0-9_-]{6,25}$/.test(item.video_id || '') ? item.video_id : '';
+            const videoUrl = videoId ? `https://www.youtube.com/watch?v=${videoId}` : '#';
+            const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : '/static/img/video_placeholder.png';
 
             const card = document.createElement('div');
             card.className = 'youtube-history-item p-3 border-bottom d-flex gap-3 align-items-start';
