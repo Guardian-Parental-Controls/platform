@@ -253,7 +253,7 @@ jobs:
               exit 1
             fi
             echo "${target} already points to this release candidate."
-          elif grep -Eqi 'manifest unknown|no such manifest' "$target_error"; then
+          elif grep -Eqi 'manifest unknown|no such manifest|not found' "$target_error"; then
             docker buildx imagetools create --tag "$target" "$candidate"
             docker buildx imagetools inspect --raw "$target" > "$target_manifest"
             cmp -s "$candidate_manifest" "$target_manifest" || {
