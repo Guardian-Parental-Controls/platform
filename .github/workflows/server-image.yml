@@ -1,5 +1,7 @@
 name: Server Image CI
 
+run-name: ${{ github.event.action == 'release-promote' && 'Promote server image' || 'Server image candidate' }} ${{ github.event.client_payload.release_run_id || github.ref_name }}
+
 on:
   pull_request:
     paths:
@@ -13,9 +15,9 @@ on:
   push:
     branches:
       - "master"
-    tags:
-      - "v*"
   workflow_dispatch:
+  repository_dispatch:
+    types: [release-candidate, release-promote]
 
 permissions:
   contents: read
@@ -23,9 +25,11 @@ permissions:
 
 jobs:
   i18n:
+    if: github.event_name != 'repository_dispatch'
     uses: ./.github/workflows/i18n-check.yml
 
   changes:
+    if: github.event_name != 'repository_dispatch'
     runs-on: ubuntu-latest
     outputs:
       server_changed: ${{ steps.filter.outputs.server }}
@@ -59,20 +63,49 @@ jobs:
 
   build-and-publish:
     needs: [i18n, changes]
-    if: startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.server_changed == 'true' || github.event_name == 'workflow_dispatch'
+    if: >-
+      always() && (
+        github.event_name == 'repository_dispatch' && github.event.action == 'release-candidate' ||
+        needs.i18n.result == 'success' && needs.changes.result == 'success' &&
+        (needs.changes.outputs.server_changed == 'true' || github.event_name == 'workflow_dispatch')
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
+      - name: Validate release candidate payload
+        if: github.event_name == 'repository_dispatch' && github.event.action == 'release-candidate'
+        env:
+          VERSION: ${{ github.event.client_payload.version }}
+          RELEASE_ID: ${{ github.event.client_payload.release_id }}
+          RELEASE_RUN_ID: ${{ github.event.client_payload.release_run_id }}
+          TAG: ${{ github.event.client_payload.tag }}
+          SOURCE_REF: ${{ github.event.client_payload.source_ref }}
+          TRANSLATIONS_REF: ${{ github.event.client_payload.translations_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_ID" == "$VERSION" ]]
+          [[ "$TAG" == "v$VERSION" ]]
+          [[ "$RELEASE_RUN_ID" == "${VERSION}-"* ]]
+          [[ "$RELEASE_RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]]
+          [[ "$SOURCE_REF" =~ ^[a-f0-9]{40}$ ]]
+          if [[ -n "$TRANSLATIONS_REF" ]]; then
+            [[ "$TRANSLATIONS_REF" =~ ^[a-f0-9]{40}$ ]]
+          fi
+
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.client_payload.source_ref || github.ref }}
 
       - name: Check out translations
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: Guardian-Parental-Controls/translations
           path: _translations
+          ref: ${{ github.event.client_payload.translations_ref || '' }}
 
       - name: Record translations revision
         id: translations
@@ -93,16 +126,32 @@ jobs:
 
       - name: Compute image tag
         id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          VERSION: ${{ github.event.client_payload.version }}
+          RELEASE_ID: ${{ github.event.client_payload.release_id }}
+          RELEASE_RUN_ID: ${{ github.event.client_payload.release_run_id }}
+          TAG: ${{ github.event.client_payload.tag }}
+          SOURCE_REF: ${{ github.event.client_payload.source_ref }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            version="${GITHUB_REF#refs/tags/}"
-            echo "value=${version}" >> "$GITHUB_OUTPUT"
-            echo "extension_version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT_NAME" == "repository_dispatch" && "$EVENT_ACTION" == "release-candidate" ]]; then
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$RELEASE_ID" == "$VERSION" ]]
+            [[ "$TAG" == "v$VERSION" ]]
+            [[ "$RELEASE_RUN_ID" == "${VERSION}-"* ]]
+            [[ "$RELEASE_RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]]
+            [[ "$SOURCE_REF" =~ ^[a-f0-9]{40}$ ]]
+            echo "value=candidate-${RELEASE_RUN_ID}" >> "$GITHUB_OUTPUT"
+            echo "server_version=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "extension_version=${VERSION}" >> "$GITHUB_OUTPUT"
           elif [[ "${GITHUB_REF}" == "refs/heads/master" ]]; then
             echo "value=nightly" >> "$GITHUB_OUTPUT"
+            echo "server_version=nightly" >> "$GITHUB_OUTPUT"
             echo "extension_version=0.0.0" >> "$GITHUB_OUTPUT"
           else
             echo "value=nightly" >> "$GITHUB_OUTPUT"
+            echo "server_version=nightly" >> "$GITHUB_OUTPUT"
             echo "extension_version=0.0.0" >> "$GITHUB_OUTPUT"
           fi
 
@@ -141,7 +190,7 @@ jobs:
           fi
 
       - name: Log in to GHCR
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' || github.event_name == 'repository_dispatch' && github.event.action == 'release-candidate'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -154,49 +203,64 @@ jobs:
           context: .
           file: ./server/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' || github.event_name == 'repository_dispatch' && github.event.action == 'release-candidate' }}
           tags: ${{ steps.image.outputs.name }}:${{ steps.tag.outputs.value }}
           build-args: |
-            SERVER_VERSION=${{ steps.tag.outputs.value }}
+            SERVER_VERSION=${{ steps.tag.outputs.server_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Create versions automation token
-        if: startsWith(github.ref, 'refs/tags/v')
-        id: versions-token
-        continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
-        with:
-          app-id: ${{ secrets.GUARDIAN_VERSIONS_APP_ID }}
-          private-key: ${{ secrets.GUARDIAN_VERSIONS_PRIVATE_KEY }}
-          owner: Guardian-Parental-Controls
-          repositories: versions
+  promote-image:
+    if: github.event_name == 'repository_dispatch' && github.event.action == 'release-promote'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Publish platform version
-        if: startsWith(github.ref, 'refs/tags/v') && steps.versions-token.outcome == 'success'
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote verified candidate image
         env:
-          GH_TOKEN: ${{ steps.versions-token.outputs.token }}
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ github.event.client_payload.version }}
+          RELEASE_ID: ${{ github.event.client_payload.release_id }}
+          RELEASE_RUN_ID: ${{ github.event.client_payload.release_run_id }}
+          TAG: ${{ github.event.client_payload.tag }}
         run: |
-          version="${VERSION#v}"
-          gh api "repos/Guardian-Parental-Controls/versions/dispatches" \
-            --method POST \
-            --input - <<EOF
-          {
-            "event_type": "component-release",
-            "client_payload": {
-              "component": "platform",
-              "version": "${version}",
-              "repository": "https://github.com/Guardian-Parental-Controls/platform",
-              "minimum_supported_version": "1.0.0",
-              "protocol_version": 1,
-              "translations_revision": "${{ steps.translations.outputs.revision }}",
-              "artifacts": [
-                {
-                  "id": "container",
-                  "url": "ghcr.io/guardian-parental-controls/platform-server:${VERSION}"
-                }
-              ]
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_ID" == "$VERSION" ]]
+          [[ "$TAG" == "v$VERSION" ]]
+          [[ "$RELEASE_RUN_ID" == "${VERSION}-"* ]]
+          [[ "$RELEASE_RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]]
+          image="ghcr.io/guardian-parental-controls/platform-server"
+          candidate="${image}:candidate-${RELEASE_RUN_ID}"
+          target="${image}:v${VERSION}"
+          candidate_manifest="$(mktemp)"
+          target_manifest="$(mktemp)"
+          target_error="$(mktemp)"
+          trap 'rm -f "$candidate_manifest" "$target_manifest" "$target_error"' EXIT
+          docker buildx imagetools inspect --raw "$candidate" > "$candidate_manifest"
+          if docker buildx imagetools inspect --raw "$target" > "$target_manifest" 2>"$target_error"; then
+            if ! cmp -s "$candidate_manifest" "$target_manifest"; then
+              echo "Refusing to replace ${target} with a different image manifest." >&2
+              exit 1
+            fi
+            echo "${target} already points to this release candidate."
+          elif grep -Eqi 'manifest unknown|no such manifest' "$target_error"; then
+            docker buildx imagetools create --tag "$target" "$candidate"
+            docker buildx imagetools inspect --raw "$target" > "$target_manifest"
+            cmp -s "$candidate_manifest" "$target_manifest" || {
+              echo "Promoted image manifest does not match the candidate." >&2
+              exit 1
             }
-          }
-          EOF
+          else
+            cat "$target_error" >&2
+            exit 1
+          fi
