@@ -25,7 +25,8 @@ NO_START=0
 REPLACE_AGENT_TOKEN=0
 SECURITY_STACK_REBOOT_REQUIRED=0
 SECURITY_STACK_KERNEL_BUG_DETECTED=0
-WITH_OVERLAY=0
+WITH_OVERLAY=1
+OVERLAY_EXPLICIT=0
 
 usage() {
     cat <<'EOF'
@@ -50,8 +51,8 @@ Options:
   --replace-agent-token           Overwrite an existing config token
   --download-only                 Download and install the binary, but do not write config or service files
   --no-start                      Install and enable the service, but do not start/restart it
-  --with-overlay                  Also download and install the CEF overlay helper when available
-                                  in the versions feed (or matching GitHub release assets).
+  --with-overlay                  Download and install the CEF overlay helper (default).
+  --without-overlay               Skip the optional CEF overlay bundle to reduce download size.
                                   The CEF runtime is installed to
                                   ${INSTALL_DIR}/guardian-overlay-cef/ and a launcher wrapper is
                                   written to ${INSTALL_DIR}/guardian-overlay-helper.
@@ -530,6 +531,12 @@ while [[ $# -gt 0 ]]; do
             ;;
         --with-overlay)
             WITH_OVERLAY=1
+            OVERLAY_EXPLICIT=1
+            shift
+            ;;
+        --without-overlay)
+            WITH_OVERLAY=0
+            OVERLAY_EXPLICIT=1
             shift
             ;;
         --help|-h)
@@ -632,14 +639,17 @@ install -m 0755 "${EXTRACT_DIR}/guardian-agent" "${INSTALL_DIR}/guardian-agent"
 log "Installed binary to ${INSTALL_DIR}/guardian-agent"
 
 # ---------------------------------------------------------------------------
-# Optional CEF overlay helper (requires --with-overlay)
+# Optional CEF overlay helper (installed by default when the release provides it)
 # ---------------------------------------------------------------------------
 if [[ "$WITH_OVERLAY" -eq 1 ]]; then
     OVERLAY_ASSET_NAME="guardian-overlay-${TARGET}.tar.gz"
 
     if [[ -z "$OVERLAY_DOWNLOAD_URL" ]]; then
-        warn "--with-overlay requested but no overlay artifact was found for this install source."
-        warn "Overlay helper will not be installed. Build the CEF overlay on x86_64 first."
+        if [[ "$OVERLAY_EXPLICIT" -eq 1 ]]; then
+            warn "Overlay requested but no overlay artifact was found for this install source."
+        else
+            log "No CEF overlay artifact is published for this release/architecture; skipping it"
+        fi
     else
         OVERLAY_ARCHIVE="${TMP_DIR}/${OVERLAY_ASSET_NAME}"
         OVERLAY_EXTRACT_DIR="${TMP_DIR}/overlay-extract"
@@ -647,8 +657,11 @@ if [[ "$WITH_OVERLAY" -eq 1 ]]; then
 
         log "Downloading ${OVERLAY_ASSET_NAME} (version ${RELEASE_TAG_RESOLVED})"
         if ! download_and_verify "$OVERLAY_DOWNLOAD_URL" "$OVERLAY_ARCHIVE" "${OVERLAY_CHECKSUM_URL:-}"; then
-            warn "--with-overlay requested but overlay download failed for ${OVERLAY_DOWNLOAD_URL}."
-            warn "Overlay helper will not be installed. Build the CEF overlay on x86_64 first."
+            if [[ "$OVERLAY_EXPLICIT" -eq 1 ]]; then
+                warn "Overlay requested but download failed for ${OVERLAY_DOWNLOAD_URL}."
+            else
+                warn "Overlay bundle download failed for ${OVERLAY_DOWNLOAD_URL}; continuing without it."
+            fi
         else
             log "Extracting overlay archive"
             tar -xzf "$OVERLAY_ARCHIVE" -C "$OVERLAY_EXTRACT_DIR"
