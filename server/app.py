@@ -285,6 +285,8 @@ from src.blueprints import (
     api_nintendo_bp,
     api_xbox_bp,
     api_screenshots_bp,
+    api_files_bp,
+    agent_files_bp,
     api_youtube_bp,
     api_hardware_baseline_bp,
     api_windows_laps_bp,
@@ -538,6 +540,9 @@ app.register_blueprint(api_linux_device_policy_bp)
 app.register_blueprint(api_nintendo_bp)
 app.register_blueprint(api_xbox_bp)
 app.register_blueprint(api_screenshots_bp)
+app.register_blueprint(api_files_bp)
+app.register_blueprint(agent_files_bp)
+csrf.exempt(agent_files_bp)
 app.register_blueprint(api_youtube_bp)
 app.register_blueprint(api_hardware_baseline_bp)
 app.register_blueprint(api_windows_laps_bp)

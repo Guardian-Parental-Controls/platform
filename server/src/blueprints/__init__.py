@@ -22,6 +22,7 @@ from src.blueprints.api import (
     api_nintendo_bp,
     api_xbox_bp,
     api_screenshots_bp,
+    api_files_bp,
     api_youtube_bp,
     api_hardware_baseline_bp,
     api_windows_laps_bp,
@@ -30,6 +31,7 @@ from src.blueprints.api import (
     api_session_bp,
 )
 from src.blueprints.api_access_requests import bp as api_access_requests_bp
+from src.blueprints.agent_files import agent_files_bp
 from src.blueprints.websocket import websocket_bp
 
 __all__ = [
@@ -54,6 +56,8 @@ __all__ = [
     'api_nintendo_bp',
     'api_xbox_bp',
     'api_screenshots_bp',
+    'api_files_bp',
+    'agent_files_bp',
     'api_youtube_bp',
     'api_hardware_baseline_bp',
     'api_windows_laps_bp',

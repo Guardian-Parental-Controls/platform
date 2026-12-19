@@ -11,6 +11,7 @@
     const TAB_ALIASES = {
         overview: '#overview-tab',
         activity: '#activity-tab',
+        files: '#files-tab',
         settings: '#settings-tab',
         policies: '#settings-tab',
         advanced: '#advanced-tab',
@@ -66,6 +67,9 @@
             if (activeBtn && activeBtn.closest('.device-detail-tabs--mobile')) {
                 activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
             }
+            window.dispatchEvent(new CustomEvent('guardian:tab-shown', {
+                detail: { targetId },
+            }));
         }
 
         function hashToTabId(hash) {

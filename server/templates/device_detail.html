@@ -56,12 +56,18 @@
     {% endif %}
 
     {% include 'device_detail/_activity.html' %}
+    {% include 'device_detail/_files.html' %}
     {% include 'device_detail/_advanced.html' %}
 </div>
 
 {% include 'device_detail/_android_wizard_modal.html' %}
 {% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/guardian-files.css', v=server_version) }}">
+{% endblock %}
+
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/guardian-files.js', v=server_version) }}"></script>
 <script src="{{ url_for('static', filename='js/device-detail.js', v=server_version) }}"></script>
 {% endblock %}

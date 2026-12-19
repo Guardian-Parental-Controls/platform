@@ -1,0 +1,254 @@
+<div id="files-tab" class="tab-pane-custom d-none">
+    <section class="guardian-files" id="guardian-files" aria-labelledby="files-heading"
+        data-system-id="{{ device.system_id }}">
+        <header class="guardian-files__header">
+            <div class="guardian-files__heading">
+                <span class="guardian-files__heading-icon" aria-hidden="true">
+                    <i class="fas fa-folder-open"></i>
+                </span>
+                <div>
+                    <h2 class="guardian-files__title" id="files-heading">{{ t('pages.device_detail.files.title') }}</h2>
+                    <p class="guardian-files__lead mb-0">{{ t('pages.device_detail.files.lead') }}</p>
+                </div>
+            </div>
+            <div class="guardian-files__header-actions">
+                <button type="button" class="btn btn-sm btn-outline-secondary guardian-files__icon-btn" id="files-refresh-btn"
+                    title="{{ t('pages.device_detail.files.refresh') }}" aria-label="{{ t('pages.device_detail.files.refresh') }}">
+                    <i class="fas fa-rotate-right" aria-hidden="true"></i>
+                    <span class="d-none d-sm-inline ms-1">{{ t('pages.device_detail.files.refresh') }}</span>
+                </button>
+                <button type="button" class="btn btn-sm guardian-btn-sage fw-bold d-none" id="files-upload-open-btn">
+                    <i class="fas fa-arrow-up-from-bracket me-1" aria-hidden="true"></i>{{ t('pages.device_detail.files.upload') }}
+                </button>
+            </div>
+        </header>
+
+        <div id="files-inline-alert" class="guardian-files__alert" role="alert" hidden>
+            <i class="fas fa-circle-exclamation guardian-files__alert-icon" aria-hidden="true"></i>
+            <span id="files-inline-alert-text"></span>
+            <button type="button" class="guardian-files__alert-close" id="files-inline-alert-close"
+                aria-label="{{ t('pages.device_detail.files.dismiss') }}">
+                <i class="fas fa-xmark" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <div id="files-state-panel" class="guardian-files__state" role="status" aria-live="polite">
+            <div id="files-initial-loading" class="guardian-files__state-body">
+                <span class="spinner-border text-success" aria-hidden="true"></span>
+                <p class="guardian-files__state-desc mb-0">{{ t('pages.device_detail.files.loading') }}</p>
+            </div>
+            <div id="files-unavailable" class="guardian-files__state-body" hidden>
+                <span class="guardian-files__state-icon" aria-hidden="true">
+                    <i class="fas fa-folder-minus" id="files-unavailable-icon"></i>
+                </span>
+                <h3 class="guardian-files__state-title" id="files-unavailable-title"></h3>
+                <p class="guardian-files__state-desc" id="files-unavailable-desc"></p>
+                <div class="guardian-files__state-actions">
+                    <button type="button" class="btn btn-sm guardian-btn-sage fw-bold d-none" id="files-android-settings-btn">
+                        <i class="fas fa-gear me-1" aria-hidden="true"></i>{{ t('pages.device_detail.files.open_android_settings') }}
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="files-state-refresh-btn">
+                        <i class="fas fa-rotate-right me-1" aria-hidden="true"></i>{{ t('pages.device_detail.files.try_again') }}
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="files-workspace" class="guardian-files__workspace" hidden>
+            <div class="guardian-files__layout">
+                <section class="guardian-files__browser" aria-label="{{ t('pages.device_detail.files.browser_label') }}">
+                    <div class="guardian-files__toolbar">
+                        <div class="guardian-files__storage-field">
+                            <label class="guardian-files__label" for="files-storage-select">{{ t('pages.device_detail.files.storage_label') }}</label>
+                            <select id="files-storage-select" class="form-select form-select-sm"></select>
+                        </div>
+                        <form id="files-search-form" class="guardian-files__search" role="search">
+                            <label class="visually-hidden" for="files-search-input">{{ t('pages.device_detail.files.search_label') }}</label>
+                            <div class="guardian-files__search-box">
+                                <i class="fas fa-magnifying-glass guardian-files__search-icon" aria-hidden="true"></i>
+                                <input type="search" id="files-search-input" class="form-control form-control-sm"
+                                    maxlength="200" autocomplete="off" placeholder="{{ t('pages.device_detail.files.search_placeholder') }}">
+                                <button type="submit" class="btn btn-sm btn-outline-secondary guardian-files__search-submit">
+                                    {{ t('pages.device_detail.files.search') }}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="guardian-files__subbar">
+                        <nav class="guardian-files__breadcrumbs-nav" aria-label="{{ t('pages.device_detail.files.breadcrumbs_label') }}">
+                            <ol class="breadcrumb guardian-files__breadcrumbs" id="files-breadcrumbs"></ol>
+                        </nav>
+                        <div class="guardian-files__view-controls" id="files-view-controls">
+                            <label class="guardian-files__check">
+                                <input type="checkbox" id="files-show-hidden">
+                                <span>{{ t('pages.device_detail.files.show_hidden') }}</span>
+                            </label>
+                            <label class="visually-hidden" for="files-sort-select">{{ t('pages.device_detail.files.sort_label') }}</label>
+                            <select id="files-sort-select" class="form-select form-select-sm guardian-files__sort">
+                                <option value="name">{{ t('pages.device_detail.files.sort_name') }}</option>
+                                <option value="size">{{ t('pages.device_detail.files.sort_size') }}</option>
+                                <option value="modified">{{ t('pages.device_detail.files.sort_modified') }}</option>
+                                <option value="kind">{{ t('pages.device_detail.files.sort_kind') }}</option>
+                            </select>
+                            <button type="button" id="files-order-btn" class="btn btn-sm btn-outline-secondary guardian-files__order-btn"
+                                aria-label="{{ t('pages.device_detail.files.sort_ascending') }}">
+                                <i class="fas fa-arrow-down-a-z" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="files-search-summary" class="guardian-files__search-summary" hidden>
+                        <span id="files-search-summary-text"></span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="files-search-clear-btn">
+                            {{ t('pages.device_detail.files.clear_search') }}
+                        </button>
+                    </div>
+
+                    <div class="guardian-files__table" id="files-table">
+                        <div class="guardian-files__row guardian-files__row--head" aria-hidden="true">
+                            <span>{{ t('pages.device_detail.files.column_name') }}</span>
+                            <span class="guardian-files__col-size">{{ t('pages.device_detail.files.column_size') }}</span>
+                            <span class="guardian-files__col-modified">{{ t('pages.device_detail.files.column_modified') }}</span>
+                            <span class="guardian-files__col-actions">{{ t('pages.device_detail.files.column_actions') }}</span>
+                        </div>
+                        <div id="files-list" role="list" aria-live="polite" aria-busy="false"></div>
+                    </div>
+
+                    <div id="files-list-skeleton" class="guardian-files__skeleton" hidden aria-hidden="true">
+                        <div class="guardian-files__skeleton-row"></div>
+                        <div class="guardian-files__skeleton-row"></div>
+                        <div class="guardian-files__skeleton-row"></div>
+                        <div class="guardian-files__skeleton-row"></div>
+                    </div>
+
+                    <div id="files-list-state" class="guardian-files__list-state" role="status" hidden>
+                        <span class="guardian-files__list-state-icon" aria-hidden="true">
+                            <i class="fas fa-folder-open" id="files-list-state-icon"></i>
+                        </span>
+                        <h3 class="guardian-files__list-state-title" id="files-list-state-title"></h3>
+                        <p class="guardian-files__list-state-desc" id="files-list-state-desc"></p>
+                        <button type="button" class="btn btn-sm guardian-btn-sage fw-bold d-none" id="files-list-state-action"></button>
+                    </div>
+
+                    <footer class="guardian-files__pagination" id="files-pagination" hidden>
+                        <span class="guardian-files__count" id="files-count-label"></span>
+                        <div class="guardian-files__page-actions">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="files-prev-btn">
+                                <i class="fas fa-chevron-left me-1" aria-hidden="true"></i>{{ t('pages.device_detail.files.previous') }}
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="files-next-btn">
+                                {{ t('pages.device_detail.files.next') }}<i class="fas fa-chevron-right ms-1" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </footer>
+                </section>
+
+                <aside class="guardian-files__transfers" aria-labelledby="files-transfers-heading">
+                    <div class="guardian-files__transfers-header">
+                        <div>
+                            <h3 class="guardian-files__transfers-title" id="files-transfers-heading">
+                                {{ t('pages.device_detail.files.transfers_title') }}
+                            </h3>
+                            <p class="guardian-files__transfers-lead mb-0">{{ t('pages.device_detail.files.transfers_lead') }}</p>
+                        </div>
+                        <span class="guardian-files__badge" id="files-transfers-count" hidden>0</span>
+                    </div>
+                    <ul class="guardian-files__transfers-list" id="files-transfers-list" aria-live="polite"></ul>
+                    <p class="guardian-files__transfers-empty" id="files-transfers-empty">
+                        {{ t('pages.device_detail.files.transfers_empty') }}
+                    </p>
+                </aside>
+            </div>
+        </div>
+
+        <dialog id="files-preview-dialog" class="guardian-files-dialog guardian-files-dialog--preview"
+            aria-labelledby="files-preview-title">
+            <div class="guardian-files-dialog__panel">
+                <header class="guardian-files-dialog__header">
+                    <div class="min-w-0">
+                        <span class="guardian-files-dialog__kicker">{{ t('pages.device_detail.files.preview') }}</span>
+                        <h3 class="guardian-files-dialog__title" id="files-preview-title"></h3>
+                        <p class="guardian-files-dialog__meta mb-0" id="files-preview-meta"></p>
+                    </div>
+                    <button type="button" class="guardian-files-dialog__close" id="files-preview-close"
+                        aria-label="{{ t('pages.device_detail.files.close') }}">
+                        <i class="fas fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </header>
+                <div class="guardian-files-dialog__body guardian-files__preview-body" id="files-preview-body"></div>
+                <footer class="guardian-files-dialog__footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="files-preview-cancel">
+                        {{ t('pages.device_detail.files.cancel_transfer') }}
+                    </button>
+                    <a href="#" class="btn btn-sm btn-outline-secondary d-none" id="files-preview-download" download>
+                        <i class="fas fa-download me-1" aria-hidden="true"></i>{{ t('pages.device_detail.files.download') }}
+                    </a>
+                    <button type="button" class="btn btn-sm guardian-btn-sage fw-bold" id="files-preview-close-btn">
+                        {{ t('pages.device_detail.files.close') }}
+                    </button>
+                </footer>
+            </div>
+        </dialog>
+
+        <dialog id="files-upload-dialog" class="guardian-files-dialog guardian-files-dialog--upload"
+            aria-labelledby="files-upload-title">
+            <form id="files-upload-form" class="guardian-files-dialog__panel" novalidate>
+                <header class="guardian-files-dialog__header">
+                    <div class="min-w-0">
+                        <span class="guardian-files-dialog__kicker">{{ t('pages.device_detail.files.upload') }}</span>
+                        <h3 class="guardian-files-dialog__title" id="files-upload-title">{{ t('pages.device_detail.files.upload_title') }}</h3>
+                    </div>
+                    <button type="button" class="guardian-files-dialog__close" id="files-upload-close"
+                        aria-label="{{ t('pages.device_detail.files.close') }}">
+                        <i class="fas fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </header>
+                <div class="guardian-files-dialog__body">
+                    <p class="guardian-files__destination">
+                        <i class="fas fa-folder me-1" aria-hidden="true"></i>
+                        <span id="files-upload-destination"></span>
+                    </p>
+                    <div class="mb-3">
+                        <label class="guardian-files__label" for="files-upload-input">{{ t('pages.device_detail.files.choose_file') }}</label>
+                        <input type="file" id="files-upload-input" class="form-control" required>
+                        <div class="form-text">{{ t('pages.device_detail.files.choose_file_hint') }}</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="guardian-files__label" for="files-upload-name">{{ t('pages.device_detail.files.file_name_label') }}</label>
+                        <input type="text" id="files-upload-name" class="form-control" maxlength="255" autocomplete="off" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="guardian-files__label" for="files-conflict-policy">{{ t('pages.device_detail.files.if_exists_label') }}</label>
+                        <select id="files-conflict-policy" class="form-select">
+                            <option value="rename">{{ t('pages.device_detail.files.if_exists_rename') }}</option>
+                            <option value="fail">{{ t('pages.device_detail.files.if_exists_fail') }}</option>
+                            <option value="replace">{{ t('pages.device_detail.files.if_exists_replace') }}</option>
+                        </select>
+                        <div class="form-text">{{ t('pages.device_detail.files.if_exists_hint') }}</div>
+                    </div>
+                    <div id="files-upload-error" class="guardian-files__form-error" role="alert" hidden></div>
+                    <div id="files-upload-progress-wrap" class="guardian-files__upload-progress" hidden>
+                        <div class="d-flex justify-content-between small mb-1">
+                            <span id="files-upload-progress-label">{{ t('pages.device_detail.files.uploading') }}</span>
+                            <span id="files-upload-progress-value" aria-hidden="true">0%</span>
+                        </div>
+                        <div class="progress guardian-files__progress" role="progressbar" id="files-upload-progress"
+                            aria-label="{{ t('pages.device_detail.files.upload_progress_label') }}"
+                            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                            <div class="progress-bar" id="files-upload-progress-bar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+                <footer class="guardian-files-dialog__footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="files-upload-cancel-btn">
+                        {{ t('pages.device_detail.files.cancel') }}
+                    </button>
+                    <button type="submit" class="btn btn-sm guardian-btn-sage fw-bold" id="files-upload-submit-btn">
+                        {{ t('pages.device_detail.files.upload_submit') }}
+                    </button>
+                </footer>
+            </form>
+        </dialog>
+    </section>
+</div>
