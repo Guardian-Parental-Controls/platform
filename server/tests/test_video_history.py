@@ -1,5 +1,7 @@
 """Tests for unified video history monitoring endpoints and workers."""
+import io
 import json
+import zipfile
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock
 import pytest
@@ -151,6 +153,25 @@ def test_get_extension_update_manifest_uses_packaged_version(client, app, tmp_pa
     response = client.get('/api/extensions/update')
     assert response.status_code == 200
     assert "version='2.3.4'" in response.data.decode('utf-8')
+
+
+def test_get_extension_update_manifest_falls_back_to_crx_manifest_version(
+    client, app, tmp_path, monkeypatch
+):
+    extensions_dir = tmp_path / "extensions"
+    extensions_dir.mkdir()
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, 'w') as archive:
+        archive.writestr('manifest.json', json.dumps({'version': '1.2.5'}))
+    (extensions_dir / "youtube_monitor.crx").write_bytes(
+        b'Cr24\x03\x00\x00\x00' + zip_buffer.getvalue()
+    )
+
+    monkeypatch.setattr(app, 'static_folder', str(tmp_path))
+
+    response = client.get('/api/extensions/update')
+    assert response.status_code == 200
+    assert "version='1.2.5'" in response.data.decode('utf-8')
 
 
 @patch('src.blueprints.api.video.os.path.exists', return_value=False)

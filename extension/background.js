@@ -1,7 +1,7 @@
 // Service worker to handle background video and web log shipping with local offline buffering,
 // plus registration detection enforcement and login audit forwarding.
 
-importScripts('i18n.js', 'youtube_utils.js', 'tiktok_utils.js');
+importScripts('i18n.js', 'youtube_utils.js', 'tiktok_utils.js', 'ai_utils.js');
 
 // Flush queues on startup
 chrome.runtime.onInstalled.addListener(() => {
@@ -10,12 +10,24 @@ chrome.runtime.onInstalled.addListener(() => {
     flushWebBufferQueue();
 });
 
-// Periodic flush every 5 minutes
-chrome.alarms.create("flush_queue_alarm", { periodInMinutes: 5 });
+// Create alarms only if missing so service worker restarts don't reset their schedule.
+chrome.alarms.get("flush_queue_alarm", (alarm) => {
+    if (!alarm) {
+        chrome.alarms.create("flush_queue_alarm", { periodInMinutes: 5 });
+    }
+});
+chrome.alarms.get("flush_ai_session_alarm", (alarm) => {
+    if (!alarm) {
+        chrome.alarms.create("flush_ai_session_alarm", { periodInMinutes: 1 });
+    }
+});
 chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === "flush_queue_alarm") {
         flushVideoBufferQueue();
         flushWebBufferQueue();
+        flushAiSession();
+    } else if (alarm.name === "flush_ai_session_alarm") {
+        flushAiSession();
     }
 });
 
@@ -212,9 +224,14 @@ function queueVideoLog(platform, logEntry) {
 }
 
 function queueWebLog(logEntry) {
+    const boundedEntry = {
+        ...logEntry,
+        url: typeof logEntry.url === 'string' ? logEntry.url.slice(0, 8000) : logEntry.url,
+        title: typeof logEntry.title === 'string' ? logEntry.title.slice(0, 255) : logEntry.title,
+    };
     chrome.storage.local.get({ web_queue: [] }, (result) => {
         const queue = result.web_queue;
-        queue.push(logEntry);
+        queue.push(boundedEntry);
 
         if (queue.length > 2000) {
             queue.shift();
@@ -227,14 +244,6 @@ function queueWebLog(logEntry) {
 }
 
 function sendNativeRequest(payload, callback) {
-    // Temporary test mock for Google AI Search mode matching.
-    // Must respond synchronously: MV3 service workers can terminate before
-    // chrome.storage.local.get callbacks run, dropping sendResponse to content.js.
-    if (payload.type === "CHECK_AI_POLICY" && payload.domain === "google.com") {
-        callback({ allowed: false, reason: "blocked" });
-        return;
-    }
-
     chrome.runtime.sendNativeMessage('com.guardian.agent', payload, (response) => {
         if (chrome.runtime.lastError) {
             console.warn(
@@ -288,95 +297,194 @@ function flushVideoBufferQueue() {
                 return copy;
             });
 
-            const payload = {
+            const basePayload = {
                 type: 'VIDEO_LOG',
                 platform: platform,
-                logs: logsToSend,
             };
+            const batches = splitLogsIntoNativeBatches(basePayload, logsToSend);
+            let batchIndex = 0;
 
-            chrome.runtime.sendNativeMessage('com.guardian.agent', payload, (response) => {
-                if (chrome.runtime.lastError) {
-                    const errMsg = chrome.runtime.lastError.message;
-                    console.warn(
-                        "Guardian Video Monitor: Failed to connect to Native Messaging Host. Keeping logs in buffer.",
-                        errMsg
-                    );
-                    chrome.storage.local.set({ last_native_error: "Connection failed: " + errMsg });
-                    remainingFailures = true;
+            const sendNextBatch = () => {
+                if (batchIndex >= batches.length) {
                     flushPlatform(index + 1);
                     return;
                 }
 
-                if (response && response.success) {
-                    chrome.storage.local.get({ video_log_queue: [] }, (currentResult) => {
-                        const currentQueue = currentResult.video_log_queue;
-                        const remainingQueue = currentQueue.filter((item) => {
-                            const itemPlatform = item.platform || 'youtube';
-                            if (itemPlatform !== platform) {
-                                return true;
-                            }
-                            return !logsToSend.some((sentItem) =>
-                                sentItem.video_id === item.video_id &&
-                                sentItem.watched_at === item.watched_at
-                            );
-                        });
-                        chrome.storage.local.set({ video_log_queue: remainingQueue });
-                        console.log(
-                            `Guardian Video Monitor: Successfully flushed ${logsToSend.length} ${platform} log(s).`
+                const logsToSend = batches[batchIndex++];
+                const payload = {
+                    ...basePayload,
+                    logs: logsToSend,
+                };
+
+                chrome.runtime.sendNativeMessage('com.guardian.agent', payload, (response) => {
+                    if (chrome.runtime.lastError) {
+                        const errMsg = chrome.runtime.lastError.message;
+                        console.warn(
+                            "Guardian Video Monitor: Failed to connect to Native Messaging Host. Keeping logs in buffer.",
+                            errMsg
                         );
+                        chrome.storage.local.set({ last_native_error: "Connection failed: " + errMsg });
+                        remainingFailures = true;
                         flushPlatform(index + 1);
-                    });
-                } else {
-                    const errMsg = response ? response.message : "No response";
-                    console.error("Guardian Video Monitor: Agent failed to log video history:", errMsg);
-                    chrome.storage.local.set({ last_native_error: "Agent error: " + errMsg });
-                    remainingFailures = true;
-                    flushPlatform(index + 1);
-                }
-            });
+                        return;
+                    }
+
+                    if (response && response.success) {
+                        chrome.storage.local.get({ video_log_queue: [] }, (currentResult) => {
+                            const currentQueue = currentResult.video_log_queue || [];
+                            const remainingQueue = removeSentLogs(
+                                currentQueue,
+                                logsToSend,
+                                (item) => (item.platform || platform) + '\u0000' +
+                                    (item.video_id || '') + '\u0000' + (item.watched_at || '')
+                            );
+                            chrome.storage.local.set({ video_log_queue: remainingQueue }, () => {
+                                console.log(
+                                    `Guardian Video Monitor: Successfully flushed ${logsToSend.length} ${platform} log(s).`
+                                );
+                                sendNextBatch();
+                            });
+                        });
+                    } else {
+                        const errMsg = response ? response.message : "No response";
+                        console.error("Guardian Video Monitor: Agent failed to log video history:", errMsg);
+                        chrome.storage.local.set({ last_native_error: "Agent error: " + errMsg });
+                        remainingFailures = true;
+                        flushPlatform(index + 1);
+                    }
+                });
+            };
+
+            sendNextBatch();
         };
 
         flushPlatform(0);
     });
 }
 
+const MAX_NATIVE_BATCH_BYTES = 180 * 1024;
+let webFlushInProgress = false;
+let webFlushRequested = false;
+
+function jsonByteLength(value) {
+    const serialized = JSON.stringify(value);
+    if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(serialized).length;
+    }
+    return serialized.length * 2;
+}
+
+function splitLogsIntoNativeBatches(basePayload, logs) {
+    const emptyPayloadBytes = jsonByteLength({ ...basePayload, logs: [] });
+    const batches = [];
+    let currentBatch = [];
+    let currentBytes = emptyPayloadBytes;
+
+    for (const entry of logs) {
+        const entryBytes = jsonByteLength(entry) + 1;
+        if (currentBatch.length > 0 && currentBytes + entryBytes > MAX_NATIVE_BATCH_BYTES) {
+            batches.push(currentBatch);
+            currentBatch = [];
+            currentBytes = emptyPayloadBytes;
+        }
+        currentBatch.push(entry);
+        currentBytes += entryBytes;
+    }
+
+    if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+    }
+    return batches;
+}
+
+function removeSentLogs(queue, sentLogs, getKey) {
+    const remainingCounts = new Map();
+    for (const sent of sentLogs) {
+        const key = getKey(sent);
+        remainingCounts.set(key, (remainingCounts.get(key) || 0) + 1);
+    }
+    return queue.filter((item) => {
+        const key = getKey(item);
+        const count = remainingCounts.get(key) || 0;
+        if (count > 0) {
+            remainingCounts.set(key, count - 1);
+            return false;
+        }
+        return true;
+    });
+}
+
 function flushWebBufferQueue() {
+    if (webFlushInProgress) {
+        webFlushRequested = true;
+        return;
+    }
+    webFlushInProgress = true;
+    webFlushRequested = false;
+
+    const finish = () => {
+        webFlushInProgress = false;
+        if (webFlushRequested) {
+            webFlushRequested = false;
+            flushWebBufferQueue();
+        }
+    };
+
     chrome.storage.local.get({ web_queue: [] }, (result) => {
-        const queue = result.web_queue;
-        if (queue.length === 0) return;
+        const queue = result.web_queue || [];
+        if (queue.length === 0) {
+            finish();
+            return;
+        }
 
-        const logsToSend = [...queue];
-        const payload = {
-            type: 'BROWSER_LOG',
-            logs: logsToSend
-        };
+        const batches = splitLogsIntoNativeBatches({ type: 'BROWSER_LOG' }, queue);
+        let batchIndex = 0;
 
-        chrome.runtime.sendNativeMessage('com.guardian.agent', payload, (response) => {
-            if (chrome.runtime.lastError) {
-                const errMsg = chrome.runtime.lastError.message;
-                console.warn("Guardian History Monitor: Failed to connect to Native Messaging Host. Keeping logs in buffer.", errMsg);
-                chrome.storage.local.set({ last_web_native_error: "Connection failed: " + errMsg });
+        const sendNextBatch = () => {
+            if (batchIndex >= batches.length) {
+                chrome.storage.local.set({ last_web_native_error: "None" }, finish);
                 return;
             }
 
-            if (response && response.success) {
-                chrome.storage.local.get({ web_queue: [] }, (currentResult) => {
-                    const currentQueue = currentResult.web_queue;
-                    const remainingQueue = currentQueue.filter(item => {
-                        return !logsToSend.some(sentItem =>
-                            sentItem.url === item.url &&
-                            sentItem.visited_at === item.visited_at
+            const logsToSend = batches[batchIndex++];
+            const payload = {
+                type: 'BROWSER_LOG',
+                logs: logsToSend
+            };
+
+            chrome.runtime.sendNativeMessage('com.guardian.agent', payload, (response) => {
+                if (chrome.runtime.lastError) {
+                    const errMsg = chrome.runtime.lastError.message;
+                    console.warn("Guardian History Monitor: Failed to connect to Native Messaging Host. Keeping logs in buffer.", errMsg);
+                    chrome.storage.local.set({ last_web_native_error: "Connection failed: " + errMsg });
+                    finish();
+                    return;
+                }
+
+                if (response && response.success) {
+                    chrome.storage.local.get({ web_queue: [] }, (currentResult) => {
+                        const currentQueue = currentResult.web_queue || [];
+                        const remainingQueue = removeSentLogs(
+                            currentQueue,
+                            logsToSend,
+                            (item) => (item.url || '') + '\u0000' + (item.visited_at || '')
                         );
+                        chrome.storage.local.set({ web_queue: remainingQueue }, () => {
+                            console.log(`Guardian History Monitor: Successfully flushed ${logsToSend.length} log(s) via Native Messaging.`);
+                            sendNextBatch();
+                        });
                     });
-                    chrome.storage.local.set({ web_queue: remainingQueue, last_web_native_error: "None" });
-                    console.log(`Guardian History Monitor: Successfully flushed ${logsToSend.length} log(s) via Native Messaging.`);
-                });
-            } else {
-                const errMsg = response ? response.message : "No response";
-                console.error("Guardian History Monitor: Agent failed to log web history:", errMsg);
-                chrome.storage.local.set({ last_web_native_error: "Agent error: " + errMsg });
-            }
-        });
+                } else {
+                    const errMsg = response ? response.message : "No response";
+                    console.error("Guardian History Monitor: Agent failed to log web history:", errMsg);
+                    chrome.storage.local.set({ last_web_native_error: "Agent error: " + errMsg });
+                    finish();
+                }
+            });
+        };
+
+        // Clear stale errors once a batch succeeds; set to None when the queue drains.
+        sendNextBatch();
     });
 }
 
@@ -384,37 +492,48 @@ function flushWebBufferQueue() {
 // AI Policy & Session Time Tracking
 // ============================================================
 
-const AI_DOMAINS = [
-    'chatgpt.com',
-    'openai.com',
-    'claude.ai',
-    'gemini.google.com',
-    'copilot.microsoft.com',
-    'perplexity.ai'
-];
+function redirectTabToAiBlocked(sender, domain, reason, fallbackUrl) {
+    if (!sender || !sender.tab || !sender.tab.id) return;
+    const lang = (navigator.language || "en").split("-")[0];
+    const tabUrl = sender.tab.url || fallbackUrl || "";
+    const blockUrl =
+        chrome.runtime.getURL("blockedv2.html") +
+        "?reason=ai_blocked" +
+        "&lang=" + encodeURIComponent(lang) +
+        "&device=" + encodeURIComponent(domain || "") +
+        "&url=" + encodeURIComponent(tabUrl) +
+        "&sub_reason=" + encodeURIComponent(reason || "");
+
+    chrome.tabs.update(sender.tab.id, { url: blockUrl });
+}
+
+function isNativeAiResponseAllowed(response) {
+    return !!(response && response.success !== false && response.allowed === true);
+}
 
 function handleCheckAiPolicy(message, sender, sendResponse) {
     sendNativeRequest(
         { type: "CHECK_AI_POLICY", domain: message.domain },
         (response) => {
-            if (!response || response.allowed !== false) {
-                sendResponse(response || { allowed: true });
+            if (isNativeAiResponseAllowed(response)) {
+                sendResponse(response);
                 return;
             }
 
-            if (message.domain !== "google.com" && sender && sender.tab && sender.tab.id) {
-                const lang = (navigator.language || "en").split("-")[0];
-                const blockUrl =
-                    chrome.runtime.getURL("blockedv2.html") +
-                    "?reason=ai_blocked" +
-                    "&lang=" + encodeURIComponent(lang) +
-                    "&device=" + encodeURIComponent(message.domain || "") +
-                    "&url=" + encodeURIComponent((sender && sender.tab && sender.tab.url) || "") +
-                    "&sub_reason=" + encodeURIComponent(response.reason || "");
-
-                chrome.tabs.update(sender.tab.id, { url: blockUrl });
+            const reason = (response && response.reason) ||
+                (response && response.success === false ? "policy_unavailable" : "blocked");
+            const deniedResponse = {
+                ...(response || {}),
+                allowed: false,
+                reason: reason
+            };
+            const tabUrl = (sender && sender.tab && sender.tab.url) || message.url || "";
+            const shouldRedirect = message.domain !== "google.com" ||
+                guardianIsGoogleAiModeUrl(tabUrl);
+            if (shouldRedirect) {
+                redirectTabToAiBlocked(sender, message.domain, reason, message.url);
             }
-            sendResponse(response);
+            sendResponse(deniedResponse);
         }
     );
 }
@@ -430,24 +549,19 @@ function handleCheckAiPrompt(message, sender, sendResponse) {
             title: message.title
         },
         (response) => {
-            if (!response || response.allowed !== false) {
-                sendResponse(response || { allowed: true });
+            if (isNativeAiResponseAllowed(response)) {
+                sendResponse(response);
                 return;
             }
 
-            if (sender && sender.tab && sender.tab.id) {
-                const lang = (navigator.language || "en").split("-")[0];
-                const blockUrl =
-                    chrome.runtime.getURL("blockedv2.html") +
-                    "?reason=ai_blocked" +
-                    "&lang=" + encodeURIComponent(lang) +
-                    "&device=" + encodeURIComponent(message.domain || "") +
-                    "&url=" + encodeURIComponent((sender && sender.tab && sender.tab.url) || "") +
-                    "&sub_reason=" + encodeURIComponent(response.reason || "");
-
-                chrome.tabs.update(sender.tab.id, { url: blockUrl });
-            }
-            sendResponse(response);
+            const reason = (response && response.reason) ||
+                (response && response.success === false ? "policy_unavailable" : "blocked");
+            redirectTabToAiBlocked(sender, message.domain, reason, message.url);
+            sendResponse({
+                ...(response || {}),
+                allowed: false,
+                reason: reason
+            });
         }
     );
 }
@@ -457,17 +571,7 @@ let aiStartTime = null;
 let aiDurationBuffer = {};
 
 function getAiDomainFromUrl(url) {
-    if (!url) return null;
-    try {
-        const parsed = new URL(url);
-        const host = parsed.hostname.toLowerCase();
-        for (const dom of AI_DOMAINS) {
-            if (host === dom || host.endsWith('.' + dom)) {
-                return dom;
-            }
-        }
-    } catch (e) {}
-    return null;
+    return guardianGetAiDomainFromUrl(url);
 }
 
 function updateActiveAiTab() {
@@ -494,16 +598,18 @@ function flushAiSession() {
         aiStartTime = Date.now();
     }
 
-    for (const dom in aiDurationBuffer) {
-        const sec = aiDurationBuffer[dom];
+    const pending = aiDurationBuffer;
+    aiDurationBuffer = {};
+    for (const dom in pending) {
+        const sec = pending[dom];
         if (sec > 0) {
             sendNativeRequest({
                 type: "AI_SESSION_LOG",
                 domain: dom,
                 duration_seconds: sec
             }, (res) => {
-                if (res && res.success) {
-                    delete aiDurationBuffer[dom];
+                if (!res || !res.success) {
+                    aiDurationBuffer[dom] = (aiDurationBuffer[dom] || 0) + sec;
                 }
             });
         }

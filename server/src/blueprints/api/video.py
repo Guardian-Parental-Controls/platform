@@ -1,6 +1,9 @@
+import io
+import json
 import os
 import logging
 import re
+import zipfile
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, send_from_directory, current_app, session
 import dateutil.parser
@@ -37,15 +40,31 @@ def _get_extension_id():
 
 
 def _get_extension_version():
+    extensions_dir = os.path.join(current_app.static_folder, 'extensions')
     try:
-        version_path = os.path.join(
-            current_app.static_folder, 'extensions', 'extension_version.txt'
-        )
+        version_path = os.path.join(extensions_dir, 'extension_version.txt')
         if os.path.exists(version_path):
             with open(version_path, 'r') as f:
                 val = f.read().strip()
                 if val:
                     return val
+    except Exception:
+        pass
+
+    # Fall back to the version embedded in the CRX we actually serve so the
+    # update manifest never advertises a version lower than the download.
+    try:
+        crx_path = os.path.join(extensions_dir, 'youtube_monitor.crx')
+        if os.path.exists(crx_path):
+            with open(crx_path, 'rb') as f:
+                data = f.read()
+            zip_offset = data.find(b'PK\x03\x04')
+            if zip_offset >= 0:
+                with zipfile.ZipFile(io.BytesIO(data[zip_offset:])) as archive:
+                    manifest = json.loads(archive.read('manifest.json'))
+                    version = str(manifest.get('version', '')).strip()
+                    if version:
+                        return version
     except Exception:
         pass
     return DEFAULT_EXTENSION_VERSION

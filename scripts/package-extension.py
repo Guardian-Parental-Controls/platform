@@ -152,6 +152,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Fail if the signing key is missing instead of generating a new one.",
     )
+    parser.add_argument(
+        "--allow-id-change",
+        action="store_true",
+        help="Allow packaging with a key that changes the existing extension_id.txt value.",
+    )
     return parser.parse_args()
 
 
@@ -167,6 +172,16 @@ def main() -> None:
     ensure_signing_key(args.require_existing_key)
 
     ext_id = get_extension_id(KEY_PATH)
+    if os.path.exists(ID_PATH):
+        with open(ID_PATH, encoding="utf-8") as id_file:
+            existing_id = id_file.read().strip()
+        if existing_id and existing_id != ext_id and not args.allow_id_change:
+            raise SystemExit(
+                f"Signing key produces extension ID {ext_id}, which does not match "
+                f"existing {ID_PATH} ({existing_id}). The browser policy and native "
+                "messaging manifests are pinned to the existing ID. Use the original "
+                "signing key or pass --allow-id-change to intentionally rotate the ID."
+            )
     print(f"Calculated Chrome Extension ID: {ext_id}")
     print(f"Packaging extension version: {version}")
 

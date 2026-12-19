@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "0.0.0",
+  "version": "1.2.0",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "permissions": [
@@ -29,6 +29,7 @@
       "js": [
         "youtube_utils.js",
         "tiktok_utils.js",
+        "ai_utils.js",
         "content.js",
         "tiktok_monitor.js"
       ],

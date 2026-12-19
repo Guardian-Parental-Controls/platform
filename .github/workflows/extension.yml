@@ -68,6 +68,9 @@ jobs:
       - name: Run TikTok utils unit tests
         run: node scripts/test-tiktok-utils.js
 
+      - name: Run AI utils unit tests
+        run: node scripts/test-ai-utils.js
+
       - name: Run browser security boundary tests
         run: node scripts/test-security-boundaries.js
 

@@ -625,62 +625,84 @@ document.addEventListener('input', (event) => {
 // AI Policy Enforcement, Prompt Interception, SGE Hiding
 // ============================================================
 
-const AI_DOMAINS_LIST = [
-    'chatgpt.com',
-    'openai.com',
-    'claude.ai',
-    'gemini.google.com',
-    'copilot.microsoft.com',
-    'perplexity.ai'
-];
-
-function getActiveAiDomainName() {
-    const host = window.location.hostname.toLowerCase();
-    for (const dom of AI_DOMAINS_LIST) {
-        if (host === dom || host.endsWith('.' + dom)) {
-            return dom;
-        }
-    }
-    return null;
-}
-
-const activeAiDom = getActiveAiDomainName();
-if (activeAiDom) {
+const activeAiDom = guardianGetAiDomainFromUrl(window.location.href);
+if (activeAiDom && activeAiDom !== 'google.com') {
     // 1. Initial page check
     chrome.runtime.sendMessage({
         type: "CHECK_AI_POLICY",
-        domain: activeAiDom
+        domain: activeAiDom,
+        url: window.location.href
     });
-    
+
     // 2. Setup prompt submit interception
     setupPromptInterception(activeAiDom);
 }
 
-// 3. Google Search AI Overview (SGE) hiding + AI Mode button hiding
-if (window.location.hostname.includes('google.') &&
-    (window.location.pathname.startsWith('/search') || window.location.pathname === '/' || window.location.pathname === '')) {
+// 3. Google Search AI Overview (SGE) hiding + Google AI Mode blocking
+if (guardianIsGoogleHostname(window.location.hostname)) {
+    initGoogleAiProtection();
+}
+
+let googlePromptInterceptionInitialized = false;
+let googleAiBlockRedirecting = false;
+
+function initGoogleAiProtection() {
+    let lastCheckedUrl = window.location.href;
     requestGoogleAiPolicyCheck();
+    // Google navigation is largely SPA-based; re-check when the URL changes.
+    setInterval(() => {
+        if (window.location.href !== lastCheckedUrl) {
+            lastCheckedUrl = window.location.href;
+            requestGoogleAiPolicyCheck();
+        }
+    }, 500);
 }
 
 function requestGoogleAiPolicyCheck(attempt = 0) {
     chrome.runtime.sendMessage({
         type: "CHECK_AI_POLICY",
-        domain: "google.com"
+        domain: "google.com",
+        url: window.location.href
     }, (res) => {
         if (chrome.runtime.lastError || res === undefined) {
             // MV3 service workers can be asleep on first message; retry briefly.
             if (attempt < 10) {
                 setTimeout(() => requestGoogleAiPolicyCheck(attempt + 1), 250);
+                return;
             }
+            applyGoogleAiPolicy(false, 'policy_unavailable');
             return;
         }
-        if (res.allowed === false) {
-            injectSgeHidingCss();
-        }
+        applyGoogleAiPolicy(res.allowed === true, res.reason || '');
     });
 }
 
+function applyGoogleAiPolicy(allowed, reason) {
+    if (allowed) {
+        if (guardianIsGoogleAiModeUrl(window.location.href) && !googlePromptInterceptionInitialized) {
+            googlePromptInterceptionInitialized = true;
+            setupPromptInterception('google.com');
+        }
+        return;
+    }
+
+    injectSgeHidingCss();
+    if (guardianIsGoogleAiModeUrl(window.location.href) && !googleAiBlockRedirecting) {
+        googleAiBlockRedirecting = true;
+        const lang = (navigator.language || "en").split("-")[0];
+        const blockUrl =
+            chrome.runtime.getURL("blockedv2.html") +
+            "?reason=ai_blocked" +
+            "&lang=" + encodeURIComponent(lang) +
+            "&device=" + encodeURIComponent("google.com") +
+            "&url=" + encodeURIComponent(window.location.href) +
+            "&sub_reason=" + encodeURIComponent(reason || "blocked");
+        window.location.replace(blockUrl);
+    }
+}
+
 function injectSgeHidingCss() {
+    if (document.getElementById('guardian-hide-sge')) return;
     const style = document.createElement('style');
     style.id = 'guardian-hide-sge';
     style.textContent = `
@@ -770,7 +792,7 @@ function hideAiModeElements() {
 let skipPromptIntercept = false;
 
 function setupPromptInterception(aiDomain) {
-    const serviceName = aiDomain.split('.')[0];
+    const serviceName = aiDomain === 'google.com' ? 'google' : aiDomain.split('.')[0];
 
     function getPromptText() {
         const els = document.querySelectorAll('textarea, div[contenteditable="true"]');

@@ -146,13 +146,15 @@ jobs:
             echo "server_version=${VERSION}" >> "$GITHUB_OUTPUT"
             echo "extension_version=${VERSION}" >> "$GITHUB_OUTPUT"
           elif [[ "${GITHUB_REF}" == "refs/heads/master" ]]; then
+            manifest_version="$(python3 -c "import json; print(json.load(open('extension/manifest.json'))['version'])")"
             echo "value=nightly" >> "$GITHUB_OUTPUT"
             echo "server_version=nightly" >> "$GITHUB_OUTPUT"
-            echo "extension_version=0.0.0" >> "$GITHUB_OUTPUT"
+            echo "extension_version=${manifest_version}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           else
+            manifest_version="$(python3 -c "import json; print(json.load(open('extension/manifest.json'))['version'])")"
             echo "value=nightly" >> "$GITHUB_OUTPUT"
             echo "server_version=nightly" >> "$GITHUB_OUTPUT"
-            echo "extension_version=0.0.0" >> "$GITHUB_OUTPUT"
+            echo "extension_version=${manifest_version}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Python
@@ -172,6 +174,9 @@ jobs:
       - name: Package Chrome extension
         env:
           EXTENSION_SIGNING_KEY_PEM: ${{ secrets.EXTENSION_SIGNING_KEY_PEM }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
 
@@ -182,12 +187,21 @@ jobs:
             python3 scripts/package-extension.py \
               --version "${{ steps.tag.outputs.extension_version }}" \
               --require-existing-key
-          elif [[ -f server/static/extensions/youtube_monitor.crx ]]; then
-            echo "EXTENSION_SIGNING_KEY_PEM not configured; using committed CRX artifact."
           else
-            echo "No extension signing key and no committed CRX artifact available." >&2
-            exit 1
+            if [[ ( "${EVENT_NAME}" == "push" && "${REF}" == "refs/heads/master" ) || ( "${EVENT_NAME}" == "repository_dispatch" && "${EVENT_ACTION}" == "release-candidate" ) ]]; then
+              echo "EXTENSION_SIGNING_KEY_PEM is required to build extension updates; refusing to publish a stale committed CRX." >&2
+              exit 1
+            elif [[ -f server/static/extensions/youtube_monitor.crx ]]; then
+              echo "EXTENSION_SIGNING_KEY_PEM not configured; using committed CRX artifact for non-publishing build."
+            else
+              echo "No extension signing key and no committed CRX artifact available." >&2
+              exit 1
+            fi
           fi
+
+      - name: Remove extension signing key
+        if: always()
+        run: rm -f server/static/extensions/key.pem
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' || github.event_name == 'repository_dispatch' && github.event.action == 'release-candidate'
