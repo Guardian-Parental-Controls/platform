@@ -10,13 +10,13 @@
 <body class="d-flex align-items-center justify-content-center min-vh-100 bg-light">
     <div class="card shadow-sm" style="max-width: 420px; width: 100%;">
         <div class="card-body p-4 text-center">
-            <h1 class="h4 mb-3">Accept profile share?</h1>
-            <p class="text-secondary mb-4">Confirm to link this shared child profile to your parent account.</p>
+            <h1 class="h4 mb-3">{{ t('tpl.invite_redeem_confirm.accept_profile_share') }}</h1>
+            <p class="text-secondary mb-4">{{ t('tpl.invite_redeem_confirm.confirm_link_shared_child') }}</p>
             <form method="POST" action="{{ url_for('ui_auth.redeem_invite_link', token=token) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-primary w-100 mb-2">Accept invite</button>
+                <button type="submit" class="btn btn-primary w-100 mb-2">{{ t('tpl.invite_redeem_confirm.accept_invite') }}</button>
             </form>
-            <a href="{{ url_for('ui_dashboard.dashboard') }}" class="btn btn-outline-secondary w-100">Cancel</a>
+            <a href="{{ url_for('ui_dashboard.dashboard') }}" class="btn btn-outline-secondary w-100">{{ t('common.cancel') }}</a>
         </div>
     </div>
 </body>
