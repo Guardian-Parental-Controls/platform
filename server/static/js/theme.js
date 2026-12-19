@@ -19,6 +19,10 @@ class ThemeManager {
         this.systemPrefersDark.addEventListener('change', () => {
             this.updateTheme();
         });
+
+        // Charts can be created after the initial theme, including on SPA visits.
+        document.addEventListener('DOMContentLoaded', () => this.updateChartTheme());
+        document.addEventListener('guardian:page-ready', () => this.updateChartTheme());
     }
 
     updateTheme() {
@@ -123,12 +127,10 @@ class ThemeManager {
     }
 }
 
-// Initialize theme manager when DOM is loaded (singleton — survives SPA navigations)
-document.addEventListener('DOMContentLoaded', () => {
-    if (!window.themeManager) {
-        window.themeManager = new ThemeManager();
-    }
-});
+// Apply before the body paints; the singleton survives SPA navigations.
+if (typeof window !== 'undefined' && !window.themeManager) {
+    window.themeManager = new ThemeManager();
+}
 
 // Export for modules
 if (typeof module !== 'undefined' && module.exports) {

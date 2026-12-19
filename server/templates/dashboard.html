@@ -29,13 +29,13 @@
 {% endfor %}
 
 {% if missing_baseline_users %}
-<div class="alert alert-warning border shadow-sm p-3 mb-4 d-flex justify-content-between align-items-center flex-wrap gap-3" style="background-color: #FFFbeb; border-left: 4px solid #F59e0b !important;">
+<div class="alert alert-warning border shadow-sm p-3 mb-4 d-flex justify-content-between align-items-center flex-wrap gap-3" style="border-left: 4px solid var(--guardian-attention) !important;">
     <div class="d-flex align-items-center gap-3">
-        <div class="bg-warning-subtle text-warning rounded-circle d-flex align-items-center justify-content-center" style="width: 40px; height: 40px; background-color: #FEf3c7; color: #D97706;">
+        <div class="bg-warning-subtle text-warning-emphasis rounded-circle d-flex align-items-center justify-content-center" style="width: 40px; height: 40px;">
             <i class="fas fa-shield-alt fs-5"></i>
         </div>
         <div>
-            <h6 class="fw-bold mb-1 text-dark" style="color: #1E293B; font-size: 0.95rem;">Set a Safety Baseline Preset</h6>
+            <h6 class="fw-bold mb-1" style="font-size: 0.95rem;">Set a Safety Baseline Preset</h6>
             <p class="mb-0 text-secondary small">
                 The following child profiles do not have an active safety baseline preset:
                 <strong>
@@ -71,7 +71,7 @@
                         {{ user.username }}{% if user.has_multiple_households and user.household_name %} <small class="text-muted" style="font-size: 0.75rem;">({{ user.household_name }})</small>{% endif %}
                     </h5>
                     {% if user.is_shared %}
-                        <span class="badge" style="font-size: 0.65rem; color: #4A6B5D; border: 1px solid #4A6B5D !important; background-color: #EBF1EE;">{{ t('common.shared') }}</span>
+                        <span class="badge bg-body-secondary text-primary border" style="font-size: 0.65rem;">{{ t('common.shared') }}</span>
                     {% endif %}
                 </div>
                 <div class="d-flex flex-column gap-1 align-items-end">
@@ -105,15 +105,15 @@
                     {% if user.policy_age_bracket and user.policy_maturity_level %}
                         {% set age_meta = policy_preset_matrix.age_brackets.get(user.policy_age_bracket, {}) %}
                         {% set mat_meta = policy_preset_matrix.maturity_levels.get(user.policy_maturity_level, {}) %}
-                        <div class="badge bg-light text-slate border p-2 mb-3 w-100 text-start d-flex align-items-center justify-content-between" style="font-weight: normal; color: #1E293B; white-space: normal;">
+                        <div class="badge bg-body-secondary text-body border p-2 mb-3 w-100 text-start d-flex align-items-center justify-content-between" style="font-weight: normal; white-space: normal;">
                             <span>
-                                <i class="fas fa-shield-alt me-1" style="color: #4A6B5D;"></i>
+                                <i class="fas fa-shield-alt me-1 text-primary"></i>
                                 <strong>{{ age_meta.profile_title or age_meta.label }}</strong> · {{ mat_meta.label }}
                             </span>
                             <span class="small text-muted" style="font-size: 0.65rem;">Active Preset</span>
                         </div>
                     {% else %}
-                        <div class="alert alert-warning p-2 mb-3 small d-flex align-items-center justify-content-between" style="border-left: 3px solid #ffc107; background-color: #fffaf0;">
+                        <div class="alert alert-warning p-2 mb-3 small d-flex align-items-center justify-content-between" style="border-left: 3px solid var(--guardian-attention);">
                             <span>
                                 <i class="fas fa-exclamation-triangle me-1 text-warning"></i>
                                 No safety baseline active.

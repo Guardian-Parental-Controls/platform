@@ -11,6 +11,8 @@ from src.device.screenshot_settings import (
     build_screenshot_policy_payload,
     compute_revision,
     get_or_create_settings,
+    sync_screenshot_policies_for_system,
+    sync_screenshot_policy_for_device,
     upsert_settings,
 )
 from src.device.screenshots import (
@@ -122,3 +124,51 @@ def test_prune_expired_screenshots(linux_device, db_session):
 def test_screenshot_settings_rejected_for_android(android_device, db_session):
     with pytest.raises(ValueError, match='only supported for Linux and Windows'):
         get_or_create_settings(android_device)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('platform', ['linux', 'windows'])
+def test_screenshot_policy_replayed_after_agent_restart(
+    linux_device, db_session, monkeypatch, enabled, platform,
+):
+    from src.agent.helper import AgentClient, AgentConnectionManager
+
+    linux_device.platform = platform
+    settings = upsert_settings(linux_device, {
+        'enabled': enabled,
+        'interval_seconds': 60,
+    })
+    db_session.commit()
+    sent = []
+    monkeypatch.setattr(AgentConnectionManager, 'is_online', lambda _: True)
+    monkeypatch.setattr(
+        AgentClient, 'sync_screenshot_policy',
+        lambda self, payload: (sent.append(payload.copy()) or True, 'synced'),
+    )
+
+    assert sync_screenshot_policy_for_device(linux_device)[0]
+    assert settings.is_synced is True
+    # The agent's initial policy_sync_check after reconnect uses this path.
+    assert sync_screenshot_policies_for_system(linux_device.system_id)[0]
+    # The explicit Sync action must not be suppressed by the old acknowledgement.
+    assert sync_screenshot_policy_for_device(linux_device)[0]
+    assert sent == [{'enabled': enabled, 'intervalSeconds': 60}] * 3
+
+
+def test_screenshot_policy_replay_failure_marks_unsynced(
+    linux_device, db_session, monkeypatch,
+):
+    from src.agent.helper import AgentClient, AgentConnectionManager
+
+    settings = upsert_settings(linux_device, {'enabled': True})
+    settings.is_synced = True
+    db_session.commit()
+    monkeypatch.setattr(AgentConnectionManager, 'is_online', lambda _: True)
+    monkeypatch.setattr(
+        AgentClient, 'sync_screenshot_policy',
+        lambda self, payload: (False, 'Agent disconnected'),
+    )
+
+    assert sync_screenshot_policy_for_device(linux_device) == (False, 'Agent disconnected')
+    assert settings.is_synced is False
+    assert settings.last_sync_error == 'Agent disconnected'

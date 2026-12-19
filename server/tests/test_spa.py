@@ -55,6 +55,34 @@ def test_spa_fragment_returns_html_partial(auth_client):
     assert b'spa-router.js' not in response.data
 
 
+@pytest.mark.parametrize('has_preset', [False, True])
+def test_dashboard_surfaces_follow_theme(auth_client, db_session, has_preset):
+    from src.models import ManagedUser
+
+    user = ManagedUser(username='theme-child', system_ip='Unassigned', is_valid=True)
+    if has_preset:
+        user.policy_age_bracket = '8_12'
+        user.policy_maturity_level = 'medium'
+    db_session.add(user)
+    db_session.commit()
+
+    response = auth_client.get(
+        '/ui/fragment/dashboard',
+        headers={'X-Guardian-SPA': 'fragment'},
+    )
+    assert response.status_code == 200
+    html = response.data.decode('utf-8')
+    assert 'bg-body-secondary' in html
+    assert 'background-color: #fff' not in html.lower()
+    assert 'background-color: #fef3c7' not in html.lower()
+    if has_preset:
+        assert 'badge bg-body-secondary text-body border' in html
+        assert 'bg-light text-slate' not in html
+    else:
+        assert 'bg-warning-subtle text-warning-emphasis' in html
+        assert 'No safety baseline active.' in html
+
+
 def test_spa_fragment_unknown_route(auth_client):
     response = auth_client.get(
         '/ui/fragment/not-a-real-page',

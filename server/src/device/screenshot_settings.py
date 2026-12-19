@@ -148,8 +148,9 @@ def sync_screenshot_policy_for_device(device: AgentDevice) -> tuple[bool, str]:
 
     settings = get_or_create_settings(device)
     payload = build_screenshot_policy_payload(settings)
-    if settings.is_synced and settings.revision == compute_revision(payload):
-        return True, 'Screenshot policy already up to date'
+    # Agents keep this policy in memory. A previous acknowledgement does not
+    # prove that a restarted agent still has it. Startup/periodic policy checks
+    # and explicit syncs must replay the desired state, even at the same revision.
 
     agent = AgentClient(device.system_id)
     success, message = agent.sync_screenshot_policy(payload)
