@@ -172,3 +172,31 @@ def test_screenshot_policy_replay_failure_marks_unsynced(
     assert sync_screenshot_policy_for_device(linux_device) == (False, 'Agent disconnected')
     assert settings.is_synced is False
     assert settings.last_sync_error == 'Agent disconnected'
+
+
+def test_startup_policy_check_replays_acknowledged_screenshot_policy(
+    linux_device, db_session, monkeypatch,
+):
+    from app import task_manager
+    from src.agent.helper import AgentClient, AgentConnectionManager
+
+    system_id = linux_device.system_id
+    settings = upsert_settings(linux_device, {'enabled': True, 'interval_seconds': 120})
+    settings.is_synced = True
+    db_session.commit()
+    sent = []
+    monkeypatch.setattr(AgentConnectionManager, 'is_online', lambda _: True)
+    monkeypatch.setattr(
+        AgentClient, 'sync_screenshot_policy',
+        lambda self, payload: (sent.append(payload.copy()) or True, 'synced'),
+    )
+    for method in (
+        '_sync_domain_policy_system',
+        '_sync_android_device_policy_system',
+        '_sync_linux_device_policy_system',
+    ):
+        monkeypatch.setattr(task_manager, method, lambda *args, **kwargs: (True, 'synced'))
+
+    task_manager._run_requested_domain_policy_sync(system_id, {}, 'agent_timer')
+
+    assert sent == [{'enabled': True, 'intervalSeconds': 120}]
