@@ -47,6 +47,12 @@ def test_get_linux_device_policy_defaults(auth_client, linux_policy_fixture):
     assert payload['success'] is True
     assert payload['policy']['install_software_disabled'] is False
     assert payload['policy']['device_policy']['exec']['terminalAccessDisabled'] is False
+    assert payload['policy']['device_policy']['exec']['appimageExecutionDisabled'] is False
+    assert payload['policy']['device_policy']['exec']['portableAppExecutionDisabled'] is False
+    assert payload['policy']['device_policy']['network'] == {
+        'directNetworkAccessDisabled': False,
+        'smbAccessDisabled': False,
+    }
 
 
 def test_put_linux_device_policy(auth_client, linux_policy_fixture, monkeypatch):
@@ -60,6 +66,10 @@ def test_put_linux_device_policy(auth_client, linux_policy_fixture, monkeypatch)
         json={
             'install_software_disabled': True,
             'terminal_access_disabled': True,
+            'direct_network_access_disabled': True,
+            'smb_access_disabled': True,
+            'appimage_execution_disabled': True,
+            'portable_app_execution_disabled': True,
             'pkexec_elevation_disabled': True,
         },
     )
@@ -68,6 +78,19 @@ def test_put_linux_device_policy(auth_client, linux_policy_fixture, monkeypatch)
     assert payload['success'] is True
     assert payload['policy']['install_software_disabled'] is True
     assert payload['policy']['terminal_access_disabled'] is True
+    assert payload['policy']['direct_network_access_disabled'] is True
+    assert payload['policy']['smb_access_disabled'] is True
+    assert payload['policy']['appimage_execution_disabled'] is True
+    assert payload['policy']['portable_app_execution_disabled'] is True
+    assert payload['policy']['device_policy']['network'] == {
+        'directNetworkAccessDisabled': True,
+        'smbAccessDisabled': True,
+    }
+    assert payload['policy']['device_policy']['exec'] == {
+        'terminalAccessDisabled': True,
+        'appimageExecutionDisabled': True,
+        'portableAppExecutionDisabled': True,
+    }
     assert payload['policy']['is_synced'] is False
     assert 'sync pending' in payload['message'].lower()
 

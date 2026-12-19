@@ -291,6 +291,10 @@ def build_edit_user_profile_context(user_id):
                     'flatpak_install_disabled': linux_policy.flatpak_install_disabled,
                     'snap_install_disabled': linux_policy.snap_install_disabled,
                     'terminal_access_disabled': linux_policy.terminal_access_disabled,
+                    'direct_network_access_disabled': linux_policy.direct_network_access_disabled,
+                    'smb_access_disabled': linux_policy.smb_access_disabled,
+                    'appimage_execution_disabled': linux_policy.appimage_execution_disabled,
+                    'portable_app_execution_disabled': linux_policy.portable_app_execution_disabled,
                     'chrome_policies': linux_policy.chrome_policies,
                     'support_message': (
                         linux_policy.support_message

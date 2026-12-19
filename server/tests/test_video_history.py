@@ -141,15 +141,12 @@ def test_get_extension_update_manifest(client):
     assert 'updatecheck' in response.data.decode('utf-8')
 
 
-def test_get_extension_update_manifest_uses_packaged_version(client, tmp_path, monkeypatch):
+def test_get_extension_update_manifest_uses_packaged_version(client, app, tmp_path, monkeypatch):
     extensions_dir = tmp_path / "extensions"
     extensions_dir.mkdir()
     (extensions_dir / "extension_version.txt").write_text("2.3.4\n", encoding="utf-8")
 
-    monkeypatch.setattr(
-        "src.blueprints.api.video.current_app.static_folder",
-        str(tmp_path),
-    )
+    monkeypatch.setattr(app, 'static_folder', str(tmp_path))
 
     response = client.get('/api/extensions/update')
     assert response.status_code == 200

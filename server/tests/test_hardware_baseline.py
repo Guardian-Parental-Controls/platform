@@ -115,3 +115,47 @@ def test_audit_hardware_baseline_persists_receipt(auth_client, hardware_device, 
     assert refreshed.hardware_compliance_status == 'compliant'
     stored = json.loads(refreshed.hardware_compliance_json)
     assert stored['oem'] == 'lenovo'
+
+
+@pytest.fixture
+def bios_payloads(app, tmp_path, hardware_device, monkeypatch):
+    hardware_device.platform = 'windows'
+    db.session.commit()
+    monkeypatch.setattr(app, 'static_folder', str(tmp_path))
+    root = tmp_path / 'bios-payloads'
+    (root / 'dell').mkdir(parents=True)
+    (root / 'dell' / 'payload.zip').write_bytes(b'test payload')
+    (root / 'manifest.json').write_text(json.dumps({'dell': {'archive': 'payload.zip'}}))
+    return root
+
+
+def test_agent_bios_payload_download(client, bios_payloads):
+    import hashlib
+
+    response = client.get('/api/agent/bios-payloads/dell', headers={'Authorization': 'Bearer hardware-token'})
+    assert response.status_code == 200
+    assert response.data == b'test payload'
+    assert response.headers['X-Guardian-Payload-Sha256'] == hashlib.sha256(response.data).hexdigest()
+
+
+@pytest.mark.parametrize('archive', ['../outside.zip', '/etc/passwd', '..', '.', 'dir/payload.zip', 'dir\\payload.zip', 42])
+def test_agent_bios_payload_rejects_manifest_paths(client, bios_payloads, archive):
+    (bios_payloads / 'manifest.json').write_text(json.dumps({'dell': {'archive': archive}}))
+    response = client.get('/api/agent/bios-payloads/dell', headers={'Authorization': 'Bearer hardware-token'})
+    assert response.status_code == 404
+
+
+def test_agent_bios_payload_rejects_symlink_escape(client, bios_payloads, tmp_path):
+    outside = tmp_path / 'outside.zip'
+    outside.write_bytes(b'not a payload')
+    (bios_payloads / 'dell' / 'escape.zip').symlink_to(outside)
+    (bios_payloads / 'manifest.json').write_text(json.dumps({'dell': {'archive': 'escape.zip'}}))
+    response = client.get('/api/agent/bios-payloads/dell', headers={'Authorization': 'Bearer hardware-token'})
+    assert response.status_code == 404
+    assert b'not a payload' not in response.data
+
+
+def test_agent_bios_payload_requires_auth_and_supported_vendor(client, bios_payloads):
+    assert client.get('/api/agent/bios-payloads/dell').status_code == 401
+    response = client.get('/api/agent/bios-payloads/unknown', headers={'Authorization': 'Bearer hardware-token'})
+    assert response.status_code == 400

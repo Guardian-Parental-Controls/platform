@@ -8,6 +8,7 @@ import logging
 from datetime import datetime, timezone
 
 from sqlalchemy.exc import SQLAlchemyError
+from src.common.errors import ValidationError
 
 from src.models import (
     AgentDevice,
@@ -28,43 +29,43 @@ def _is_android_device(device: AgentDevice) -> bool:
 
 def _require_android_device(device: AgentDevice) -> None:
     if not _is_android_device(device):
-        raise ValueError('Android device policy is only supported for Android devices')
+        raise ValidationError('Android device policy is only supported for Android devices')
 
 
 def _normalize_camera_access(value: str | None) -> str:
     normalized = (value or MappingAndroidDevicePolicy.CAMERA_ACCESS_UNSPECIFIED).strip().upper()
     if normalized not in MappingAndroidDevicePolicy.VALID_CAMERA_ACCESS:
-        raise ValueError(f'Unsupported camera_access value: {value}')
+        raise ValidationError('Unsupported camera_access value')
     return normalized
 
 
 def _normalize_developer_settings(value: str | None) -> str:
     normalized = (value or MappingAndroidDevicePolicy.DEVELOPER_SETTINGS_UNSPECIFIED).strip().upper()
     if normalized not in MappingAndroidDevicePolicy.VALID_DEVELOPER_SETTINGS:
-        raise ValueError(f'Unsupported developer_settings value: {value}')
+        raise ValidationError('Unsupported developer_settings value')
     return normalized
 
 
 def _normalize_microphone_access(value: str | None) -> str:
     normalized = (value or MappingAndroidDevicePolicy.MICROPHONE_ACCESS_UNSPECIFIED).strip().upper()
     if normalized not in MappingAndroidDevicePolicy.VALID_MICROPHONE_ACCESS:
-        raise ValueError(f'Unsupported microphone_access value: {value}')
+        raise ValidationError('Unsupported microphone_access value')
     return normalized
 
 
 def _normalize_usb_data_access(value: str | None) -> str:
     normalized = (value or MappingAndroidDevicePolicy.USB_DATA_ACCESS_UNSPECIFIED).strip().upper()
     if normalized not in MappingAndroidDevicePolicy.VALID_USB_DATA_ACCESS:
-        raise ValueError(f'Unsupported usb_data_access value: {value}')
+        raise ValidationError('Unsupported usb_data_access value')
     return normalized
 
 
 def _normalize_support_message(value, field_name: str, max_length: int) -> str:
     normalized = (value or '').strip()
     if not normalized:
-        raise ValueError(f'{field_name} must not be empty')
+        raise ValidationError(f'{field_name} must not be empty')
     if len(normalized) > max_length:
-        raise ValueError(f'{field_name} exceeds maximum length of {max_length}')
+        raise ValidationError(f'{field_name} exceeds maximum length of {max_length}')
     return normalized
 
 
@@ -81,7 +82,7 @@ def _coerce_bool(value, field_name: str) -> bool:
             return True
         if lowered in {'0', 'false', 'no', 'off'}:
             return False
-    raise ValueError(f'{field_name} must be a boolean')
+    raise ValidationError(f'{field_name} must be a boolean')
 
 
 def _owner_lockdown_flags(system_id: str) -> tuple[bool, list[int]]:
@@ -226,7 +227,7 @@ def build_policy_summary(policy: MappingAndroidDevicePolicy, device: AgentDevice
         'revision': policy.revision,
         'is_synced': policy.is_synced,
         'last_synced_at': policy.last_synced_at.isoformat() if policy.last_synced_at else None,
-        'last_sync_error': policy.last_sync_error,
+        'last_sync_error': 'Policy sync pending; the server will retry' if policy.last_sync_error else None,
         'device_policy': build_device_policy_payload(policy),
         'force_installed_apps': [
             {
@@ -310,7 +311,7 @@ def upsert_policy(device: AgentDevice, body: dict) -> MappingAndroidDevicePolicy
     if 'force_installed_apps' in body:
         app_list = body.get('force_installed_apps')
         if not isinstance(app_list, list):
-            raise ValueError('force_installed_apps must be a list')
+            raise ValidationError('force_installed_apps must be a list')
 
         # Clean existing entries
         AndroidForceInstalledApp.query.filter_by(system_id=policy.system_id).delete()
@@ -318,15 +319,15 @@ def upsert_policy(device: AgentDevice, body: dict) -> MappingAndroidDevicePolicy
         # Insert new entries
         for app_data in app_list:
             if not isinstance(app_data, dict):
-                raise ValueError('Each item in force_installed_apps must be an object')
+                raise ValidationError('Each item in force_installed_apps must be an object')
             package_name = (app_data.get('package_name') or '').strip()
             apk_url = (app_data.get('apk_url') or '').strip()
             sha256_checksum = (app_data.get('sha256_checksum') or '').strip() or None
 
             if not package_name:
-                raise ValueError('package_name is required for each force-installed app')
+                raise ValidationError('package_name is required for each force-installed app')
             if not apk_url:
-                raise ValueError('apk_url is required for each force-installed app')
+                raise ValidationError('apk_url is required for each force-installed app')
 
             new_app = AndroidForceInstalledApp(
                 system_id=policy.system_id,
@@ -382,7 +383,8 @@ def push_device_policy(device: AgentDevice) -> tuple[bool, str]:
             enqueue_policy_snapshot(device.system_id, 'sync_android_device_policy', 'system')
             return True, 'Queued for reconnect'
         except ValueError as exc:
-            return False, str(exc)
+            _LOGGER.exception('Failed to queue Android policy sync')
+            return False, 'Unable to queue device policy sync'
 
     payload = build_device_policy_payload(policy)
     agent = AgentClient(system_id=device.system_id)
@@ -405,8 +407,9 @@ def sync_android_device_policies_for_system(system_id: str) -> tuple[bool, str]:
     try:
         success, message = push_device_policy(device)
     except (OSError, RuntimeError, SQLAlchemyError, ValueError) as exc:
+        _LOGGER.exception('Android device policy sync failed')
         success = False
-        message = str(exc)
+        message = 'Device policy sync failed; the server will retry'
 
     policy = _get_policy_row(device)
     if policy is not None:

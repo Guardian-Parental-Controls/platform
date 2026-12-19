@@ -136,6 +136,12 @@ def _default_linux_device_policy_payload():
         },
         'exec': {
             'terminalAccessDisabled': False,
+            'appimageExecutionDisabled': False,
+            'portableAppExecutionDisabled': False,
+        },
+        'network': {
+            'directNetworkAccessDisabled': False,
+            'smbAccessDisabled': False,
         },
         'supportMessage': LINUX_DEVICE_POLICY_DEFAULT_SUPPORT_MESSAGE,
     }
@@ -199,6 +205,23 @@ def _parse_linux_device_policy(raw):
     payload['exec']['terminalAccessDisabled'] = _coerce_linux_device_policy_bool(
         exec_policy.get('terminalAccessDisabled'),
         payload['exec']['terminalAccessDisabled'],
+    )
+    payload['exec']['appimageExecutionDisabled'] = _coerce_linux_device_policy_bool(
+        exec_policy.get('appimageExecutionDisabled'),
+        payload['exec']['appimageExecutionDisabled'],
+    )
+    payload['exec']['portableAppExecutionDisabled'] = _coerce_linux_device_policy_bool(
+        exec_policy.get('portableAppExecutionDisabled'),
+        payload['exec']['portableAppExecutionDisabled'],
+    )
+    network_policy = raw.get('network') if isinstance(raw.get('network'), dict) else {}
+    payload['network']['directNetworkAccessDisabled'] = _coerce_linux_device_policy_bool(
+        network_policy.get('directNetworkAccessDisabled'),
+        payload['network']['directNetworkAccessDisabled'],
+    )
+    payload['network']['smbAccessDisabled'] = _coerce_linux_device_policy_bool(
+        network_policy.get('smbAccessDisabled'),
+        payload['network']['smbAccessDisabled'],
     )
 
     support_message = (raw.get('supportMessage') or '').strip()
@@ -308,6 +331,18 @@ def _linux_device_policy_enforcement_snapshot(username, payload):
         'terminal_access_disabled': _coerce_linux_device_policy_bool(
             exec_policy.get('terminalAccessDisabled'),
         ),
+        'appimage_execution_disabled': _coerce_linux_device_policy_bool(
+            exec_policy.get('appimageExecutionDisabled'),
+        ),
+        'portable_app_execution_disabled': _coerce_linux_device_policy_bool(
+            exec_policy.get('portableAppExecutionDisabled'),
+        ),
+        'direct_network_access_disabled': _coerce_linux_device_policy_bool(
+            (payload.get('network') or {}).get('directNetworkAccessDisabled'),
+        ),
+        'smb_access_disabled': _coerce_linux_device_policy_bool(
+            (payload.get('network') or {}).get('smbAccessDisabled'),
+        ),
     }
 
 
@@ -373,6 +408,7 @@ def _linux_device_policy_summary(entry):
             'LINUX_DEVICE_POLKIT_ACTIVE': False,
             'LINUX_DEVICE_BLUETOOTH_BLOCKED': False,
             'LINUX_DEVICE_TERMINAL_BLOCKED': False,
+            'LINUX_DEVICE_NETWORK_ISOLATED': False,
             'LINUX_DEVICE_ACTIVE_SESSION': None,
         }
     enforcement = entry.get('enforcement') if isinstance(entry.get('enforcement'), dict) else {}
@@ -380,6 +416,9 @@ def _linux_device_policy_summary(entry):
         'LINUX_DEVICE_POLKIT_ACTIVE': bool(enforcement.get('polkit_rules_path')),
         'LINUX_DEVICE_BLUETOOTH_BLOCKED': bool(enforcement.get('bluetooth_blocked')),
         'LINUX_DEVICE_TERMINAL_BLOCKED': bool(enforcement.get('terminal_access_disabled')),
+        'LINUX_DEVICE_NETWORK_ISOLATED': bool(
+            enforcement.get('direct_network_access_disabled')
+        ),
         'LINUX_DEVICE_ACTIVE_SESSION': entry.get('username'),
     }
 

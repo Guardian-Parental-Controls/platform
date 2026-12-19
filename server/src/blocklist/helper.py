@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from sqlalchemy import func
+from src.common.errors import ValidationError
 
 from src.models import BlocklistDomain
 
@@ -30,37 +31,37 @@ MAX_BLOCKLIST_ERRORS = 20
 def normalize_domain(raw_domain):
     """Normalize a domain name and reject unsupported input formats."""
     if raw_domain is None:
-        raise ValueError('Domain is required')
+        raise ValidationError('Domain is required')
 
     domain = str(raw_domain).strip().lower().rstrip('.')
     if not domain:
-        raise ValueError('Domain must not be empty')
+        raise ValidationError('Domain must not be empty')
     if domain.startswith('#'):
-        raise ValueError('Comment lines are not valid domains')
+        raise ValidationError('Comment lines are not valid domains')
     if '://' in domain:
-        raise ValueError('URLs are not valid domains')
+        raise ValidationError('URLs are not valid domains')
     if domain.startswith('*.'):
-        raise ValueError('Wildcard domains are not supported')
+        raise ValidationError('Wildcard domains are not supported')
     if any(char.isspace() for char in domain):
         domain = domain.split(" ")
         if len(domain) == 2 and IP_ADDR_RE.match(domain[0]):
             # Host file entry
             if IP_ADDR_RE.match(domain[1]):
-                raise ValueError("Invalid domain %s", domain[1])
+                raise ValidationError('An IP address is not a valid domain')
             domain = domain[1]
         else:
-            raise ValueError('Domain must not contain whitespace')
+            raise ValidationError('Domain must not contain whitespace')
     if '/' in domain or ':' in domain:
-        raise ValueError('Domain must not contain URL or port separators')
+        raise ValidationError('Domain must not contain URL or port separators')
     if domain.count('.') < 1:
-        raise ValueError('Domain must contain at least one dot')
+        raise ValidationError('Domain must contain at least one dot')
 
     labels = domain.split('.')
     if any(not label for label in labels):
-        raise ValueError('Domain contains an empty label')
+        raise ValidationError('Domain contains an empty label')
     for label in labels:
         if len(label) > 63 or not DOMAIN_LABEL_RE.match(label):
-            raise ValueError(f'Invalid domain label: {label}')
+            raise ValidationError('Invalid domain label')
 
     return domain
 

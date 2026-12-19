@@ -110,6 +110,15 @@ def test_all_bundles_define_android_device_policy():
         android = bundle.get('android_device_policy')
         assert android is not None, f'missing android_device_policy in {key}'
         assert 'developer_settings' in android
+        linux = bundle.get('linux_device_policy') or {}
+        for field in (
+            'direct_network_access_disabled',
+            'smb_access_disabled',
+            'appimage_execution_disabled',
+            'portable_app_execution_disabled',
+        ):
+            assert field in linux, f'missing {field} in {key}'
+            assert linux[field] is False, f'{field} must default off in {key}'
 
 
 def test_apply_policy_preset_profile_fields(app, db_session, child_user):

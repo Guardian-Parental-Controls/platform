@@ -105,8 +105,8 @@ def authenticate_xbox():
             return jsonify({'success': True, 'message': 'Successfully linked Xbox Account!'})
         return jsonify({'success': False, 'message': 'Failed to obtain refresh token'}), 400
     except Exception as exc:
-        _LOGGER.error("Xbox login error: %s", exc)
-        return jsonify({'success': False, 'message': f'Authentication failed: {str(exc)}'}), 500
+        _LOGGER.error("Xbox login error")
+        return jsonify({'success': False, 'message': 'Xbox authentication failed'}), 500
 
 
 async def _list_devices_async(session_token):
@@ -169,7 +169,7 @@ def list_xbox_devices():
         return jsonify({'success': True, 'devices': devices})
     except Exception as exc:
         _LOGGER.error("Xbox list devices error: %s", exc)
-        return jsonify({'success': False, 'message': str(exc)}), 500
+        return jsonify({'success': False, 'message': 'Unable to load Xbox consoles'}), 500
 
 
 @api_xbox_bp.route('/api/xbox/account-status', methods=['GET'])
@@ -250,4 +250,4 @@ def sync_xbox_now():
         return jsonify({'success': True, 'message': 'Xbox cloud sync request queued.'}), 202
     except Exception as exc:
         _LOGGER.error("Manual Xbox sync queue failed: %s", exc)
-        return jsonify({'success': False, 'message': str(exc)}), 500
+        return jsonify({'success': False, 'message': 'Unable to queue Xbox sync'}), 500

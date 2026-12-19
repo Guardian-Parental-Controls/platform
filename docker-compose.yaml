@@ -11,7 +11,8 @@ services:
       - TZ=UTC
       # Pre-shared key/token for the websocket client agents. Replace this before exposing the service.
       - AGENT_TOKEN=super-secure-pre-shared-agent-token
-      # Local admin password. If unset, the server generates one and prints it once at startup.
+      # Set the local admin password on first startup. Passwords are never printed.
+      # To reset privately: run server/set_admin_password.py inside the server environment.
       # - INITIAL_ADMIN_PASSWORD=
       # OIDC Configuration (Keycloak/Authentik/OIDC Single Sign-On)
       # - OIDC_ISSUER_URL=https://keycloak.example.com/realms/myrealm

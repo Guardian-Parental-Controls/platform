@@ -1171,7 +1171,7 @@ def test_task_manager_delivers_pending_alerts(app, db_session):
              'src.common.url_safety.socket.getaddrinfo',
              return_value=[(2, 1, 6, '', ('93.184.216.34', 0))],
          ), \
-         patch('src.common.tasks.requests.post', return_value=DummyResponse()) as mock_post:
+         patch('requests.sessions.Session.request', return_value=DummyResponse()) as mock_post:
         manager._deliver_pending_alerts()
 
     delivered_alert = AgentAlert.query.get(alert.id)
@@ -1219,7 +1219,7 @@ def test_task_manager_retries_failed_alert_deliveries(app, db_session):
              'src.common.url_safety.socket.getaddrinfo',
              return_value=[(2, 1, 6, '', ('93.184.216.34', 0))],
          ), \
-         patch('src.common.tasks.requests.post', side_effect=RuntimeError('boom')):
+         patch('requests.sessions.Session.request', side_effect=RuntimeError('boom')):
         manager._deliver_pending_alerts()
 
     refreshed_retry = AgentAlert.query.get(retry_alert.id)
@@ -1228,7 +1228,7 @@ def test_task_manager_retries_failed_alert_deliveries(app, db_session):
     assert 'boom' in refreshed_retry.last_delivery_error
 
     Settings.set_value('alert_webhook_enabled', '0')
-    with app.app_context(), patch('src.common.tasks.requests.post') as mock_post:
+    with app.app_context(), patch('requests.sessions.Session.request') as mock_post:
         manager._deliver_pending_alerts()
     assert not mock_post.called
 

@@ -1,6 +1,7 @@
 """REST API for Linux device restriction policies."""
 
 import logging
+from src.common.errors import public_error_message
 
 from flask import Blueprint, jsonify, request, session
 
@@ -42,7 +43,7 @@ def get_linux_device_policy(mapping_id):
     try:
         policy = get_or_create_policy(mapping)
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid Linux device policy')}), 400
 
     return jsonify({
         'success': True,
@@ -67,12 +68,12 @@ def update_linux_device_policy(mapping_id):
     try:
         policy = upsert_policy(mapping, body)
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid Linux device policy')}), 400
 
     summary = build_policy_summary(policy, mapping)
     message = 'Device policy saved'
     if not policy.is_synced:
-        message = f'Device policy saved; sync pending ({policy.last_sync_error or "agent offline"})'
+        message = 'Device policy saved; sync pending'
 
     return jsonify({
         'success': True,

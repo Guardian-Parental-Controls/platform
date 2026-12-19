@@ -9,6 +9,18 @@ import requests
 
 from src.common.oidc import OIDCHelper
 
+
+@pytest.mark.parametrize('status,transient', [(401, False), (400, False), (503, True)])
+def test_refresh_logs_do_not_include_provider_errors_or_tokens(caplog, status, transient):
+    secret = 'refresh-token-never-log-this'
+    with caplog.at_level('INFO'):
+        OIDCHelper._log_refresh_http_error(
+            status, secret, requests.HTTPError(f'Provider echoed {secret}'), transient
+        )
+    assert caplog.records
+    assert secret not in caplog.text
+
+
 def test_oidc_disabled():
     helper = OIDCHelper()
     assert not helper.is_enabled

@@ -16,6 +16,7 @@ from src.policy.android import (
 )
 from src.models import AgentDevice
 from src.common.url_safety import validate_safe_outbound_url
+from src.common.errors import public_error_message
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ def get_android_device_policy(system_id):
     try:
         policy = get_or_create_policy(device)
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid Android device policy')}), 400
 
     return jsonify({
         'success': True,
@@ -75,12 +76,12 @@ def update_android_device_policy(system_id):
     try:
         policy = upsert_policy(device, body)
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid Android device policy')}), 400
 
     summary = build_policy_summary(policy, device)
     message = 'Device policy saved'
     if not policy.is_synced:
-        message = f'Device policy saved; sync pending ({policy.last_sync_error or "agent offline"})'
+        message = 'Device policy saved; sync pending'
 
     return jsonify({
         'success': True,
@@ -217,7 +218,7 @@ def parse_axml_package_name(data: bytes) -> str | None:
                 break
             offset += c_size
     except (IndexError, struct.error, UnicodeDecodeError) as e:
-        raise ValueError(f"AXML parsing failed: {str(e)}")
+        raise ValueError('AXML parsing failed') from e
     return None
 
 
@@ -242,7 +243,7 @@ def validate_apk_url(system_id):
     try:
         validate_safe_outbound_url(apk_url)
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': 'APK URL must resolve to a public address; private or internal hosts are not allowed'}), 400
 
     # Max size: 100MB
     MAX_APK_SIZE = 100 * 1024 * 1024
@@ -259,7 +260,8 @@ def validate_apk_url(system_id):
                 from src.common.url_safety import safe_requests_get
                 response = safe_requests_get(current_url, stream=True, timeout=15)
             except requests.RequestException as e:
-                return jsonify({'success': False, 'message': f'Failed to request APK URL: {str(e)}'}), 400
+                _LOGGER.warning('APK download request failed')
+                return jsonify({'success': False, 'message': 'Failed to request APK URL'}), 400
 
             if response.status_code in (301, 302, 303, 307, 308):
                 redirect_url = response.headers.get('Location')
@@ -269,7 +271,7 @@ def validate_apk_url(system_id):
                 try:
                     validate_safe_outbound_url(current_url)
                 except ValueError as exc:
-                    return jsonify({'success': False, 'message': f'Redirect blocked: {str(exc)}'}), 400
+                    return jsonify({'success': False, 'message': 'APK redirect target is not allowed'}), 400
                 hops += 1
             else:
                 break
@@ -325,7 +327,7 @@ def validate_apk_url(system_id):
         except zipfile.BadZipFile:
             return jsonify({'success': False, 'message': 'Invalid APK: not a valid ZIP file'}), 400
         except ValueError as exc:
-            return jsonify({'success': False, 'message': f'Invalid AXML or APK: {str(exc)}'}), 400
+            return jsonify({'success': False, 'message': 'Invalid AXML or APK'}), 400
         finally:
             if os.path.exists(tmp_path):
                 try:
@@ -334,5 +336,8 @@ def validate_apk_url(system_id):
                     pass
     except Exception as exc:
         _LOGGER.exception("Failed to validate APK URL")
-        return jsonify({'success': False, 'message': f'Validation failed: {str(exc)}'}), 400
+        return jsonify({'success': False, 'message': 'APK validation failed'}), 400
+    finally:
+        if response is not None:
+            response.close()
 

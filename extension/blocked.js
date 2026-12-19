@@ -173,16 +173,25 @@ function checkStatus() {
 // ============================================================
 
 function handleApproved() {
+    let destination;
+    try {
+        const parsed = new URL(originalUrl);
+        const approvedDomain = domain.trim().toLowerCase().replace(/\.$/, '');
+        const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+            !approvedDomain || (hostname !== approvedDomain && !hostname.endsWith(`.${approvedDomain}`))) {
+            return;
+        }
+        destination = parsed.href;
+    } catch {
+        return;
+    }
     stopPolling();
     setStatusBanner('approved', msg('statusApproved'));
 
     // Brief delay so the user sees the approved banner
     setTimeout(() => {
-        if (originalUrl) {
-            window.location.href = originalUrl;
-        } else {
-            window.history.back();
-        }
+        window.location.href = destination;
     }, 1500);
 }
 

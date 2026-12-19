@@ -87,7 +87,19 @@
         if (!('serviceWorker' in navigator)) {
             return;
         }
-        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err) => {
+        navigator.serviceWorker.register('/sw.js', {
+            scope: '/',
+            updateViaCache: 'none',
+        }).then((registration) => {
+            // Long-lived tabs should discover a deployment when revisited, too.
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    registration.update().catch((err) => {
+                        console.warn('Service worker update failed', err);
+                    });
+                }
+            });
+        }).catch((err) => {
             console.warn('Service worker registration failed', err);
         });
     }

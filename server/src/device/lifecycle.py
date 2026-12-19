@@ -66,7 +66,7 @@ def _queue_lifecycle_command(system_id: str, action: str, username: str) -> tupl
         enqueue_command(system_id, action, username=username or None, args={})
         return True, f'Device offline; {action} queued for next connection'
     except ValueError as exc:
-        return False, str(exc)
+        return False, 'Unable to queue device lifecycle command'
 
 
 def unenroll_device(system_id: str, mode: str) -> dict:

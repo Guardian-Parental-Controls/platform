@@ -135,6 +135,38 @@ def test_service_worker_route(auth_client):
     assert b'CACHE_NAME' in response.data
 
 
+def test_service_worker_changes_with_server_version(client, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, '_startup_version', 'v1.0.2')
+    previous = client.get('/sw.js')
+    monkeypatch.setattr(app_module, '_startup_version', 'v1.0.3')
+    upgraded = client.get('/sw.js')
+
+    assert previous.status_code == upgraded.status_code == 200
+    assert previous.data != upgraded.data
+    assert upgraded.data.startswith(b'const GUARDIAN_VERSION = "v1.0.3";\n')
+    assert upgraded.headers['Cache-Control'] == 'no-store'
+    assert upgraded.headers['Service-Worker-Allowed'] == '/'
+    assert upgraded.mimetype == 'application/javascript'
+    # A previous worker validator must not suppress the new version's body.
+    conditional = client.get('/sw.js', headers={'If-None-Match': '"old-worker"'})
+    assert conditional.status_code == 200
+    assert conditional.data == upgraded.data
+
+
+def test_service_worker_version_is_json_encoded(client, monkeypatch):
+    import app as app_module
+    import json
+
+    version = 'dev"\\\nversion'
+    monkeypatch.setattr(app_module, '_startup_version', version)
+    response = client.get('/sw.js')
+    assert response.data.decode().splitlines()[0] == (
+        f'const GUARDIAN_VERSION = {json.dumps(version)};'
+    )
+
+
 def test_manifest_served(auth_client):
     response = auth_client.get('/static/manifest.webmanifest')
     assert response.status_code == 200

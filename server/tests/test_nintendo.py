@@ -161,7 +161,8 @@ def test_authenticate_nintendo_client_error_returns_400(mock_async_run, auth_cli
     assert response.status_code == 400
     data = response.get_json()
     assert data['success'] is False
-    assert 'invalid_grant' in data['message']
+    assert data['message'] == 'Nintendo authentication failed; please sign in again'
+    assert 'invalid_grant' not in data['message']
 
 def test_account_status_requires_auth(client):
     response = client.get('/api/nintendo/account-status')

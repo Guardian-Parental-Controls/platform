@@ -1,5 +1,5 @@
 import logging
-from flask import Blueprint, session, jsonify, redirect, request, url_for
+from flask import Blueprint, session, jsonify, redirect, url_for
 from src.i18n.catalog import flash_t, api_message
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,7 +32,4 @@ def restart_tasks():
     task_manager.restart()
     flash_t('flash.tasks.restarted', 'success')
     
-    referrer = request.referrer
-    if referrer:
-        return redirect(referrer)
     return redirect(url_for('ui_dashboard.dashboard'))

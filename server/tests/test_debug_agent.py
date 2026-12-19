@@ -295,6 +295,12 @@ def test_debug_agent_sync_linux_device_policy_parses_and_applies_enforcement():
                     },
                     "exec": {
                         "terminalAccessDisabled": True,
+                        "appimageExecutionDisabled": True,
+                        "portableAppExecutionDisabled": True,
+                    },
+                    "network": {
+                        "directNetworkAccessDisabled": True,
+                        "smbAccessDisabled": True,
                     },
                     "supportMessage": "Ask your parent through TimeKpr.",
                 },
@@ -309,10 +315,18 @@ def test_debug_agent_sync_linux_device_policy_parses_and_applies_enforcement():
     entry = protocol.config["linux_device_policy_state"]["alice"]
     assert entry["device_policy"]["polkit"]["installSoftwareDisabled"] is True
     assert entry["device_policy"]["exec"]["terminalAccessDisabled"] is True
+    assert entry["device_policy"]["exec"]["appimageExecutionDisabled"] is True
+    assert entry["device_policy"]["exec"]["portableAppExecutionDisabled"] is True
+    assert entry["device_policy"]["network"]["directNetworkAccessDisabled"] is True
+    assert entry["device_policy"]["network"]["smbAccessDisabled"] is True
     enforced = protocol.config["enforced_linux_device_policy"]
     assert enforced["username"] == "alice"
     assert enforced["enforcement"]["bluetooth_blocked"] is True
     assert enforced["enforcement"]["terminal_access_disabled"] is True
+    assert enforced["enforcement"]["appimage_execution_disabled"] is True
+    assert enforced["enforcement"]["portable_app_execution_disabled"] is True
+    assert enforced["enforcement"]["direct_network_access_disabled"] is True
+    assert enforced["enforcement"]["smb_access_disabled"] is True
     assert "org.freedesktop.packagekit." in enforced["enforcement"]["polkit_rules"]
     assert enforced["enforcement"]["polkit_rules_path"].endswith("50-timekpr-alice.rules")
     assert protocol.config["active_session_username"] == "alice"
@@ -324,6 +338,7 @@ def test_debug_agent_sync_linux_device_policy_parses_and_applies_enforcement():
     assert config["LINUX_DEVICE_POLKIT_ACTIVE"] is True
     assert config["LINUX_DEVICE_BLUETOOTH_BLOCKED"] is True
     assert config["LINUX_DEVICE_TERMINAL_BLOCKED"] is True
+    assert config["LINUX_DEVICE_NETWORK_ISOLATED"] is True
 
 
 def test_debug_agent_linux_device_policy_helpers_match_rust_catalog():

@@ -1204,6 +1204,16 @@
             }
         }
 
+        function setSelectPlaceholder(select, text) {
+            const option = document.createElement('option');
+            option.value = '';
+            option.disabled = true;
+            option.selected = true;
+            option.textContent = text;
+            select.innerHTML = '';
+            select.appendChild(option);
+        }
+
         function selectPlatform(platform) {
             wizardState.platform = platform;
 
@@ -1211,7 +1221,8 @@
             document.querySelectorAll('.platform-card').forEach(c => c.classList.remove('selected'));
 
             const hhSelect = document.getElementById('wizard-household-select');
-            const hhId = hhSelect ? hhSelect.value : '';
+            const selectedId = hhSelect ? hhSelect.value : '';
+            const hhId = /^[1-9][0-9]*$/.test(selectedId) ? selectedId : '';
 
             // Load Pairing Details via AJAX
             fetch(`/api/pairing/config?pairing_household_id=${hhId}`)
@@ -1414,7 +1425,7 @@
                 .then(data => {
                     if (data.success) {
                         const select = document.getElementById('wizard-user-select');
-                        select.innerHTML = `<option value="" disabled selected>${i18n.shell_select_child}</option>`;
+                        setSelectPlaceholder(select, i18n.shell_select_child);
                         data.users.forEach(u => {
                             const opt = document.createElement('option');
                             opt.value = u.id;
@@ -1578,7 +1589,7 @@
             
             // Show loading placeholder inside dropdown
             const select = document.getElementById('wizard-nintendo-device-select');
-            select.innerHTML = `<option value="" disabled selected>${i18n.shell_nintendo_loading}</option>`;
+            setSelectPlaceholder(select, i18n.shell_nintendo_loading);
             
             // Call API to list devices
             fetch('/api/nintendo/devices')
@@ -1588,10 +1599,10 @@
                         nintendoConsoles = data.devices;
                         const available = data.devices.filter(dev => !dev.enrolled);
                         if (available.length === 0) {
-                            select.innerHTML = `<option value="" disabled selected>${i18n.shell_nintendo_all_enrolled}</option>`;
+                            setSelectPlaceholder(select, i18n.shell_nintendo_all_enrolled);
                             return;
                         }
-                        select.innerHTML = `<option value="" disabled selected>${i18n.shell_nintendo_select_console}</option>`;
+                        setSelectPlaceholder(select, i18n.shell_nintendo_select_console);
                         available.forEach(dev => {
                             const opt = document.createElement('option');
                             opt.value = dev.device_id;
@@ -1599,7 +1610,7 @@
                             select.appendChild(opt);
                         });
                     } else {
-                        select.innerHTML = `<option value="" disabled selected>${i18n.shell_nintendo_none}</option>`;
+                        setSelectPlaceholder(select, i18n.shell_nintendo_none);
                         if (data.message) {
                             alert(fmt('shell_nintendo_load_failed', { message: data.message }));
                         }
@@ -1607,7 +1618,7 @@
                 })
                 .catch(err => {
                     console.error('Error fetching Nintendo devices', err);
-                    select.innerHTML = `<option value="" disabled selected>${i18n.shell_nintendo_load_error}</option>`;
+                    setSelectPlaceholder(select, i18n.shell_nintendo_load_error);
                 });
         }
 
@@ -1703,7 +1714,7 @@
             
             // Show loading placeholder inside dropdown
             const select = document.getElementById('wizard-xbox-device-select');
-            if (select) select.innerHTML = `<option value="" disabled selected>${i18n.shell_xbox_loading}</option>`;
+            if (select) setSelectPlaceholder(select, i18n.shell_xbox_loading);
             
             // Call API to list devices
             fetch('/api/xbox/devices')
@@ -1713,11 +1724,11 @@
                         xboxConsoles = data.devices;
                         const available = data.devices.filter(dev => !dev.enrolled);
                         if (available.length === 0) {
-                            if (select) select.innerHTML = `<option value="" disabled selected>${i18n.shell_xbox_all_enrolled}</option>`;
+                            if (select) setSelectPlaceholder(select, i18n.shell_xbox_all_enrolled);
                             return;
                         }
                         if (select) {
-                            select.innerHTML = `<option value="" disabled selected>${i18n.shell_xbox_select_console}</option>`;
+                            setSelectPlaceholder(select, i18n.shell_xbox_select_console);
                             available.forEach(dev => {
                                 const opt = document.createElement('option');
                                 opt.value = dev.device_id;
@@ -1726,7 +1737,7 @@
                             });
                         }
                     } else {
-                        if (select) select.innerHTML = `<option value="" disabled selected>${i18n.shell_xbox_none}</option>`;
+                        if (select) setSelectPlaceholder(select, i18n.shell_xbox_none);
                         if (data.message) {
                             alert(fmt('shell_xbox_load_failed', { message: data.message }));
                         }
@@ -1734,7 +1745,7 @@
                 })
                 .catch(err => {
                     console.error('Error fetching Xbox devices', err);
-                    if (select) select.innerHTML = `<option value="" disabled selected>${i18n.shell_xbox_load_error}</option>`;
+                    if (select) setSelectPlaceholder(select, i18n.shell_xbox_load_error);
                 });
         }
 

@@ -1,4 +1,5 @@
 import fcntl
+import json
 import logging
 import os
 import secrets
@@ -54,20 +55,8 @@ def _load_secret_key(flask_app):
     if env_key:
         return env_key
 
-    os.makedirs(flask_app.instance_path, exist_ok=True)
-    key_file = os.path.join(flask_app.instance_path, 'secret.key')
-    if os.path.exists(key_file):
-        with open(key_file, 'rb') as handle:
-            return handle.read()
-
-    secret_key = os.urandom(32)
-    with open(key_file, 'wb') as handle:
-        handle.write(secret_key)
-    try:
-        os.chmod(key_file, 0o600)
-    except OSError:
-        pass
-    return secret_key
+    from src.common.session_key import load_or_create_session_key
+    return load_or_create_session_key(flask_app.instance_path)
 
 
 # Initialize Sentry if a DSN is provided
@@ -577,10 +566,15 @@ app.url_build_error_handlers.append(fallback_handler)
 
 @app.route('/sw.js')
 def service_worker():
-    """Serve the service worker from site root for full-scope PWA install."""
-    response = app.make_response(app.send_static_file('sw.js'))
+    """Change the worker itself on upgrades, including existing registrations."""
+    with open(os.path.join(app.static_folder, 'sw.js'), encoding='utf-8') as source:
+        worker = source.read()
+    response = app.make_response(
+        f'const GUARDIAN_VERSION = {json.dumps(_startup_version)};\n{worker}'
+    )
     response.headers['Content-Type'] = 'application/javascript; charset=utf-8'
     response.headers['Service-Worker-Allowed'] = '/'
+    response.headers['Cache-Control'] = 'no-store'
     return response
 
 
@@ -670,9 +664,9 @@ def _init_admin_password():
             initial_password = os.environ.get('INITIAL_ADMIN_PASSWORD', '').strip() or secrets.token_urlsafe(18)
             Settings.set_admin_password(initial_password)
             _LOGGER.warning(
-                "Initial admin password generated for username 'admin'. Change it after first login."
+                "Admin account initialized. Use INITIAL_ADMIN_PASSWORD on first startup "
+                "or run server/set_admin_password.py to set a password privately."
             )
-            print(f"INITIAL ADMIN PASSWORD: {initial_password}", flush=True)
     except Exception as exc:
         _LOGGER.warning("Warning: Could not initialize admin password: %s", exc)
 

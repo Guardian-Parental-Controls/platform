@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 
 from flask import Blueprint, current_app, jsonify, request, send_from_directory, session
 
@@ -18,7 +19,12 @@ _LOGGER = logging.getLogger(__name__)
 
 api_hardware_baseline_bp = Blueprint('api_hardware_baseline', __name__)
 
-SUPPORTED_BIOS_PAYLOAD_VENDORS = {'dell', 'hp', 'lenovo', 'surface'}
+SUPPORTED_BIOS_PAYLOAD_VENDORS = {
+    'dell': 'dell',
+    'hp': 'hp',
+    'lenovo': 'lenovo',
+    'surface': 'surface',
+}
 
 
 def _require_admin_session():
@@ -105,9 +111,9 @@ def agent_bios_payload_download(vendor):
     if error:
         return error
 
-    vendor_key = (vendor or '').strip().lower()
-    if vendor_key not in SUPPORTED_BIOS_PAYLOAD_VENDORS:
-        return jsonify({'success': False, 'message': f'Unsupported vendor: {vendor}'}), 400
+    vendor_key = SUPPORTED_BIOS_PAYLOAD_VENDORS.get((vendor or '').strip().lower())
+    if vendor_key is None:
+        return jsonify({'success': False, 'message': 'Unsupported vendor'}), 400
 
     if (device.platform or '').strip().lower() != 'windows':
         return jsonify({'success': False, 'message': 'BIOS payload download is only available on Windows agents'}), 400
@@ -117,11 +123,18 @@ def agent_bios_payload_download(vendor):
     if not isinstance(vendor_manifest, dict):
         return jsonify({'success': False, 'message': f'No payload manifest entry for vendor {vendor_key}'}), 404
 
-    archive_name = (vendor_manifest.get('archive') or '').strip()
-    if not archive_name:
-        return jsonify({'success': False, 'message': 'Payload manifest is missing archive name'}), 404
+    archive_name = vendor_manifest.get('archive')
+    if not isinstance(archive_name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', archive_name):
+        return jsonify({'success': False, 'message': 'Payload manifest has an invalid archive name'}), 404
 
-    archive_path = os.path.join(_bios_payloads_dir(), vendor_key, archive_name)
+    payload_root = os.path.realpath(_bios_payloads_dir())
+    vendor_dir = os.path.realpath(os.path.join(payload_root, vendor_key))
+    archive_path = os.path.realpath(os.path.join(vendor_dir, archive_name))
+    if (
+        os.path.commonpath([payload_root, vendor_dir]) != payload_root
+        or os.path.commonpath([vendor_dir, archive_path]) != vendor_dir
+    ):
+        return jsonify({'success': False, 'message': 'Payload archive is outside its vendor directory'}), 404
     if not os.path.isfile(archive_path):
         return jsonify({'success': False, 'message': 'Payload archive not found on server'}), 404
 
@@ -131,7 +144,7 @@ def agent_bios_payload_download(vendor):
             digest.update(chunk)
 
     response = send_from_directory(
-        os.path.join(_bios_payloads_dir(), vendor_key),
+        vendor_dir,
         archive_name,
         as_attachment=True,
     )

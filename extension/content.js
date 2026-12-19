@@ -204,7 +204,7 @@ function startMonitoring() {
 }
 
 // Only run YouTube monitoring on YouTube pages
-if (window.location.hostname.includes('youtube.com')) {
+if (isYoutubeHostname(window.location.hostname)) {
     startMonitoring();
 }
 
@@ -596,11 +596,11 @@ document.addEventListener('input', (event) => {
     
     const hostname = window.location.hostname;
     let platform = null;
-    if (hostname.includes('discord.com')) {
+    if (hostname === 'discord.com' || hostname.endsWith('.discord.com')) {
         platform = 'discord';
-    } else if (hostname.includes('reddit.com')) {
+    } else if (hostname === 'reddit.com' || hostname.endsWith('.reddit.com')) {
         platform = 'reddit';
-    } else if (hostname.includes('instagram.com')) {
+    } else if (hostname === 'instagram.com' || hostname.endsWith('.instagram.com')) {
         platform = 'instagram';
     }
     

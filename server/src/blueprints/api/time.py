@@ -67,7 +67,7 @@ def modify_time():
         agent_client = AgentClient(system_id=mapping.system_id)
         success, message = agent_client.modify_time_left(mapping.linux_username, operation, seconds)
         if not success:
-            failures.append(f"{_mapping_display_label(mapping, device_labels)}: {message}")
+            failures.append(f"{_mapping_display_label(mapping, device_labels)}: Unable to apply the time adjustment; please try again")
 
     remaining_mappings = len(mappings) - len(online_mappings)
     if failures or remaining_mappings > 0:

@@ -710,18 +710,21 @@ const form = document.getElementById('android-policy-form');
                 tr.className = 'force-app-row';
                 tr.innerHTML = `
                     <td>
-                        <input type="text" class="form-control form-control-sm app-package-name bg-body-secondary" placeholder="com.example.app" required readonly value="${packageName}">
+                        <input type="text" class="form-control form-control-sm app-package-name bg-body-secondary" placeholder="com.example.app" required readonly>
                     </td>
                     <td>
-                        <input type="url" class="form-control form-control-sm app-apk-url bg-body-secondary" placeholder="https://example.com/app.apk" required readonly value="${apkUrl}">
+                        <input type="url" class="form-control form-control-sm app-apk-url bg-body-secondary" placeholder="https://example.com/app.apk" required readonly>
                     </td>
                     <td>
-                        <input type="text" class="form-control form-control-sm app-checksum bg-body-secondary" placeholder="SHA-256 Hash" readonly value="${checksum}">
+                        <input type="text" class="form-control form-control-sm app-checksum bg-body-secondary" placeholder="SHA-256 Hash" readonly>
                     </td>
                     <td class="text-center">
                         <button type="button" class="btn btn-sm btn-outline-danger border-0 remove-app-btn"><i class="fas fa-trash-alt"></i></button>
                     </td>
                 `;
+                tr.querySelector('.app-package-name').value = packageName;
+                tr.querySelector('.app-apk-url').value = apkUrl;
+                tr.querySelector('.app-checksum').value = checksum;
                 forceAppsList.appendChild(tr);
                 
                 tr.querySelector('.remove-app-btn').addEventListener('click', () => {

@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request, session
 from pynintendoparental import Authenticator, NintendoParental
 from pynintendoauth.exceptions import HttpException
 from src.common.nintendo_sync import run_async
+from src.common.errors import ValidationError, public_error_message
 from src.models import AgentDevice, Settings, db
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ def normalize_nintendo_response_url(response_url: str) -> str:
     """Normalize pasted Nintendo OAuth redirect URLs for pynintendoauth."""
     response_url = (response_url or '').strip()
     if not response_url:
-        raise ValueError('Redirect URL is required.')
+        raise ValidationError('Redirect URL is required.')
 
     parsed = urlparse(response_url)
     params = {}
@@ -87,7 +88,7 @@ def normalize_nintendo_response_url(response_url: str) -> str:
             break
 
     if 'session_token_code' not in params:
-        raise ValueError(
+        raise ValidationError(
             'Could not find session_token_code in the redirect URL. '
             'Paste the full npf...://auth#... link from Nintendo sign-in.'
         )
@@ -134,7 +135,7 @@ def get_login_url():
         })
     except Exception as exc:
         _LOGGER.error("Failed to generate login URL: %s", exc)
-        return jsonify({'success': False, 'message': f'Failed to generate login URL: {str(exc)}'}), 500
+        return jsonify({'success': False, 'message': 'Failed to generate Nintendo login URL'}), 500
 
 
 async def _authenticate_async(response_url, code_verifier):
@@ -164,7 +165,7 @@ def authenticate_nintendo():
         normalize_nintendo_response_url(response_url)
     except ValueError as exc:
         _LOGGER.warning("Nintendo login rejected: %s", exc)
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid Nintendo redirect URL')}), 400
 
     try:
         session_token = run_async(_authenticate_async(response_url, code_verifier))
@@ -176,10 +177,10 @@ def authenticate_nintendo():
         return jsonify({'success': False, 'message': 'Failed to obtain session token'}), 400
     except Exception as exc:
         if _nintendo_auth_client_error(exc):
-            _LOGGER.warning("Nintendo login rejected: %s", exc)
-            return jsonify({'success': False, 'message': f'Authentication failed: {str(exc)}'}), 400
-        _LOGGER.error("Nintendo login error: %s", exc)
-        return jsonify({'success': False, 'message': f'Authentication failed: {str(exc)}'}), 500
+            _LOGGER.warning("Nintendo login rejected by provider")
+            return jsonify({'success': False, 'message': 'Nintendo authentication failed; please sign in again'}), 400
+        _LOGGER.error("Nintendo login error")
+        return jsonify({'success': False, 'message': 'Nintendo authentication failed'}), 500
 
 async def _list_devices_async(session_token):
     async with aiohttp.ClientSession() as client_session:
@@ -223,7 +224,7 @@ def list_nintendo_devices():
         return jsonify({'success': True, 'devices': devices})
     except Exception as exc:
         _LOGGER.error("Nintendo list devices error: %s", exc)
-        return jsonify({'success': False, 'message': str(exc)}), 500
+        return jsonify({'success': False, 'message': 'Unable to load Nintendo consoles'}), 500
 
 
 @api_nintendo_bp.route('/api/nintendo/account-status', methods=['GET'])
@@ -303,4 +304,4 @@ def sync_nintendo_now():
         return jsonify({'success': True, 'message': 'Nintendo cloud sync request queued.'}), 202
     except Exception as exc:
         _LOGGER.error("Manual Nintendo sync queue failed: %s", exc)
-        return jsonify({'success': False, 'message': str(exc)}), 500
+        return jsonify({'success': False, 'message': 'Unable to queue Nintendo sync'}), 500

@@ -132,17 +132,17 @@ def refresh_oidc_session_tokens(session, oidc_helper, *, force: bool = False) ->
         if exc.is_transient:
             session['oidc_refresh_retry_after'] = time.time() + _refresh_backoff_seconds()
             session.modified = True
-            _LOGGER.warning('Transient OIDC refresh failure: %s', exc)
+            _LOGGER.warning('Transient OIDC refresh failure.')
             return OidcRefreshOutcome.TRANSIENT_FAILURE
         if exc.is_expected_auth_failure:
-            _LOGGER.info('OIDC refresh token is no longer valid: %s', exc.oauth_error or exc.status_code)
+            _LOGGER.info('OIDC refresh token is no longer valid.')
         else:
-            _LOGGER.error('Definitive OIDC refresh failure: %s', exc)
+            _LOGGER.error('Definitive OIDC refresh failure.')
         return OidcRefreshOutcome.AUTH_FAILURE
     except Exception as exc:
         session['oidc_refresh_retry_after'] = time.time() + _refresh_backoff_seconds()
         session.modified = True
-        _LOGGER.warning('Unexpected error during OIDC token refresh: %s', exc)
+        _LOGGER.warning('Unexpected error during OIDC token refresh.')
         return OidcRefreshOutcome.TRANSIENT_FAILURE
 
 

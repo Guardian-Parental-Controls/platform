@@ -202,6 +202,10 @@ class MappingLinuxDevicePolicy(db.Model):
     flatpak_install_disabled = db.Column(db.Boolean, nullable=False, default=False)
     snap_install_disabled = db.Column(db.Boolean, nullable=False, default=False)
     terminal_access_disabled = db.Column(db.Boolean, nullable=False, default=False)
+    direct_network_access_disabled = db.Column(db.Boolean, nullable=False, default=False)
+    smb_access_disabled = db.Column(db.Boolean, nullable=False, default=False)
+    appimage_execution_disabled = db.Column(db.Boolean, nullable=False, default=False)
+    portable_app_execution_disabled = db.Column(db.Boolean, nullable=False, default=False)
     support_message = db.Column(
         db.Text,
         nullable=False,

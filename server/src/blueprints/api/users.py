@@ -16,6 +16,7 @@ from src.models import (
 from src.common.helpers import _device_display_label, _get_device_label_map, _mapping_display_label
 from src.user.manager import _refresh_managed_user_summary
 from src.agent.helper import AgentClient
+from src.common.errors import public_error_message
 from src.device.installed_apps import list_installed_apps_for_managed_user
 
 _LOGGER = logging.getLogger(__name__)
@@ -356,7 +357,7 @@ def connect_user_mapping(user_id):
             'linux_uid': mapping.linux_uid,
             'display_label': display_label,
         },
-        'validation_message': validation_message if not is_valid else None,
+        'validation_message': 'Unable to validate the device user; check the device connection and account details' if not is_valid else None,
     })
 
 
@@ -1037,7 +1038,7 @@ def block_item(user_id):
         try:
             domain = normalize_domain(value)
         except ValueError as exc:
-            return jsonify({'success': False, 'message': str(exc)}), 400
+            return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid domain')}), 400
 
         source = None
         if source_id_raw.isdigit():

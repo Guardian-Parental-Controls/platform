@@ -367,7 +367,10 @@ def test_settings_page(client, db_session):
     assert b"updated successfully" in res.data
 
     # POST alert webhook settings
-    with patch('src.common.url_safety.is_safe_outbound_url', return_value=True):
+    with patch(
+        'src.common.url_safety.socket.getaddrinfo',
+        return_value=[(2, 1, 6, '', ('93.184.216.34', 443))],
+    ):
         res = client.post('/admin/settings', data={
             'form_name': 'alert_webhook',
             'alert_webhook_enabled': 'on',

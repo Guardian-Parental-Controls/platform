@@ -10,6 +10,8 @@ CONFIG_DIR="/etc/guardian-agent"
 CONFIG_PATH="${CONFIG_DIR}/config.json"
 SERVICE_NAME="guardian-agent.service"
 SERVICE_PATH="/etc/systemd/system/${SERVICE_NAME}"
+DESKTOP_DIR="/usr/share/applications"
+BROWSER_DESKTOP_PATH="${DESKTOP_DIR}/guardian-browser.desktop"
 OLD_CONFIG_DIR="/etc/timekpr-agent"
 OLD_SERVICE_NAME="timekpr-agent.service"
 OLD_SERVICE_PATH="/etc/systemd/system/${OLD_SERVICE_NAME}"
@@ -412,6 +414,35 @@ EOF
     chmod 0644 "$SERVICE_PATH"
 }
 
+write_browser_launcher() {
+    cat > "${INSTALL_DIR}/guardian-browser" <<EOF
+#!/usr/bin/env bash
+exec "${INSTALL_DIR}/guardian-agent" --managed-browser "\$@"
+EOF
+    chmod 0755 "${INSTALL_DIR}/guardian-browser"
+
+    install -d -m 0755 "$DESKTOP_DIR"
+    cat > "$BROWSER_DESKTOP_PATH" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Guardian Browser
+GenericName=Web Browser
+Comment=Open websites through Guardian's filtered browser
+Exec=${INSTALL_DIR}/guardian-browser %u
+TryExec=${INSTALL_DIR}/guardian-browser
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+EOF
+    chmod 0644 "$BROWSER_DESKTOP_PATH"
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
+    fi
+}
+
 resolve_from_feed() {
     local feed_json="$1"
     local arch_id="$2"
@@ -796,6 +827,9 @@ write_config "$SERVER_URL" "$AGENT_TOKEN" "$REGISTRATION_TOKEN"
 
 log "Writing systemd unit to ${SERVICE_PATH}"
 write_service
+
+log "Writing managed browser launcher to ${INSTALL_DIR}/guardian-browser and desktop entry to ${BROWSER_DESKTOP_PATH}"
+write_browser_launcher
 
 log "Reloading systemd and enabling ${SERVICE_NAME}"
 systemctl daemon-reload

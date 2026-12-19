@@ -8,6 +8,7 @@ import logging
 from datetime import datetime, timezone
 
 from sqlalchemy.exc import SQLAlchemyError
+from src.common.errors import ValidationError
 
 from src.models import (
     AgentDevice,
@@ -27,7 +28,7 @@ def _is_linux_mapping(mapping: ManagedUserDeviceMap) -> bool:
 
 def _require_linux_mapping(mapping: ManagedUserDeviceMap) -> None:
     if not _is_linux_mapping(mapping):
-        raise ValueError('Linux device policy is only supported for Linux device mappings')
+        raise ValidationError('Linux device policy is only supported for Linux device mappings')
 
 
 def _coerce_bool(value, field_name: str) -> bool:
@@ -39,15 +40,15 @@ def _coerce_bool(value, field_name: str) -> bool:
             return True
         if lowered in {'0', 'false', 'no', 'off'}:
             return False
-    raise ValueError(f'{field_name} must be a boolean')
+    raise ValidationError(f'{field_name} must be a boolean')
 
 
 def _normalize_support_message(value) -> str:
     normalized = (value or '').strip()
     if not normalized:
-        raise ValueError('support_message must not be empty')
+        raise ValidationError('support_message must not be empty')
     if len(normalized) > MappingLinuxDevicePolicy.MAX_SUPPORT_MESSAGE_LENGTH:
-        raise ValueError(
+        raise ValidationError(
             f'support_message exceeds maximum length of '
             f'{MappingLinuxDevicePolicy.MAX_SUPPORT_MESSAGE_LENGTH}',
         )
@@ -64,11 +65,11 @@ def _clean_allowed_extensions(value) -> list[str]:
             if isinstance(item, str):
                 raw_list.append(item)
             else:
-                raise ValueError('Extension ID must be a string')
+                raise ValidationError('Extension ID must be a string')
     elif isinstance(value, str):
         raw_list = value.replace(',', ' ').split()
     else:
-        raise ValueError('allowed_extension_ids must be a string or a list of strings')
+        raise ValidationError('allowed_extension_ids must be a string or a list of strings')
         
     cleaned = []
     for ext_id in raw_list:
@@ -76,7 +77,7 @@ def _clean_allowed_extensions(value) -> list[str]:
         if not trimmed:
             continue
         if len(trimmed) != 32 or not all(c in 'abcdefghijklmnop' for c in trimmed):
-            raise ValueError(f'Invalid Chrome Extension ID: "{trimmed}". Extension IDs must be exactly 32 alphabetical characters (a-p).')
+            raise ValidationError('Invalid Chrome Extension ID. Extension IDs must be exactly 32 alphabetical characters (a-p).')
         cleaned.append(trimmed)
     return cleaned
 
@@ -100,6 +101,12 @@ def build_device_policy_payload(policy: MappingLinuxDevicePolicy) -> dict:
         },
         'exec': {
             'terminalAccessDisabled': bool(policy.terminal_access_disabled),
+            'appimageExecutionDisabled': bool(policy.appimage_execution_disabled),
+            'portableAppExecutionDisabled': bool(policy.portable_app_execution_disabled),
+        },
+        'network': {
+            'directNetworkAccessDisabled': bool(policy.direct_network_access_disabled),
+            'smbAccessDisabled': bool(policy.smb_access_disabled),
         },
         'chrome': {
             'incognitoDisabled': bool(chrome_config.get('incognito_disabled', True)),
@@ -156,6 +163,10 @@ def build_policy_summary(policy: MappingLinuxDevicePolicy, mapping: ManagedUserD
         'flatpak_install_disabled': policy.flatpak_install_disabled,
         'snap_install_disabled': policy.snap_install_disabled,
         'terminal_access_disabled': policy.terminal_access_disabled,
+        'direct_network_access_disabled': policy.direct_network_access_disabled,
+        'smb_access_disabled': policy.smb_access_disabled,
+        'appimage_execution_disabled': policy.appimage_execution_disabled,
+        'portable_app_execution_disabled': policy.portable_app_execution_disabled,
         'chrome_policies': policy.chrome_policies,
         'support_message': (
             policy.support_message or MappingLinuxDevicePolicy.DEFAULT_SUPPORT_MESSAGE
@@ -163,7 +174,7 @@ def build_policy_summary(policy: MappingLinuxDevicePolicy, mapping: ManagedUserD
         'revision': policy.revision,
         'is_synced': policy.is_synced,
         'last_synced_at': policy.last_synced_at.isoformat() if policy.last_synced_at else None,
-        'last_sync_error': policy.last_sync_error,
+        'last_sync_error': 'Policy sync pending; the server will retry' if policy.last_sync_error else None,
         'device_policy': build_device_policy_payload(policy),
     }
 
@@ -186,6 +197,10 @@ def upsert_policy(mapping: ManagedUserDeviceMap, body: dict) -> MappingLinuxDevi
         'flatpak_install_disabled',
         'snap_install_disabled',
         'terminal_access_disabled',
+        'direct_network_access_disabled',
+        'smb_access_disabled',
+        'appimage_execution_disabled',
+        'portable_app_execution_disabled',
     ):
         if bool_field in body:
             setattr(
@@ -199,7 +214,7 @@ def upsert_policy(mapping: ManagedUserDeviceMap, body: dict) -> MappingLinuxDevi
     if 'chrome_policies' in body:
         chrome_req = body.get('chrome_policies') or {}
         if not isinstance(chrome_req, dict):
-            raise ValueError('chrome_policies must be a JSON object')
+            raise ValidationError('chrome_policies must be a JSON object')
 
         current = policy.chrome_policies
 
@@ -219,7 +234,7 @@ def upsert_policy(mapping: ManagedUserDeviceMap, body: dict) -> MappingLinuxDevi
                     raise ValueError
                 current['youtube_restrict'] = youtube_val
             except (TypeError, ValueError):
-                raise ValueError('youtube_restrict must be 0, 1, or 2')
+                raise ValidationError('youtube_restrict must be 0, 1, or 2')
 
         block_ext = chrome_req.get('block_other_extensions')
         if block_ext is not None:
@@ -281,7 +296,8 @@ def push_mapping_device_policy(mapping: ManagedUserDeviceMap) -> tuple[bool, str
             )
             return True, 'Queued for reconnect'
         except ValueError as exc:
-            return False, str(exc)
+            _LOGGER.exception('Failed to queue Linux policy sync')
+            return False, 'Unable to queue device policy sync'
 
     agent = AgentClient(system_id=mapping.system_id)
     return agent.sync_linux_device_policy(mapping.linux_username, payload)
@@ -305,8 +321,9 @@ def sync_linux_device_policies_for_system(system_id: str) -> tuple[bool, str]:
         try:
             success, message = push_mapping_device_policy(mapping)
         except (OSError, RuntimeError, SQLAlchemyError, ValueError) as exc:
+            _LOGGER.exception('Linux device policy sync failed')
             success = False
-            message = str(exc)
+            message = 'Device policy sync failed; the server will retry'
         policy = _get_policy_row(mapping)
         if policy is not None:
             if success:

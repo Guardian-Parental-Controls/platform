@@ -5,6 +5,7 @@ import os
 import pytest
 import yaml
 
+from src.i18n import catalog as catalog_module
 from src.i18n.catalog import (
     DEFAULT_LOCALE,
     discover_locales,
@@ -17,9 +18,7 @@ from src.i18n.catalog import (
 
 @pytest.fixture
 def catalog_path():
-    return os.path.join(
-        os.path.dirname(__file__), '..', '..', 'i18n', 'en', 'server.yaml'
-    )
+    return os.path.join(catalog_module._I18N_ROOT, 'en', 'server.yaml')
 
 
 def test_discover_locales_includes_english():

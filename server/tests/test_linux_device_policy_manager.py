@@ -69,6 +69,12 @@ def test_build_device_policy_payload_defaults(linux_mapping):
         },
         'exec': {
             'terminalAccessDisabled': False,
+            'appimageExecutionDisabled': False,
+            'portableAppExecutionDisabled': False,
+        },
+        'network': {
+            'directNetworkAccessDisabled': False,
+            'smbAccessDisabled': False,
         },
         'chrome': {
             'incognitoDisabled': True,
@@ -138,9 +144,27 @@ def test_upsert_policy_updates_fields(linux_mapping, monkeypatch):
         'flatpak_install_disabled': True,
         'snap_install_disabled': True,
         'terminal_access_disabled': True,
+        'direct_network_access_disabled': True,
+        'smb_access_disabled': True,
+        'appimage_execution_disabled': True,
+        'portable_app_execution_disabled': True,
     })
     assert policy.install_software_disabled is True
     assert policy.terminal_access_disabled is True
+    assert policy.direct_network_access_disabled is True
+    assert policy.smb_access_disabled is True
+    assert policy.appimage_execution_disabled is True
+    assert policy.portable_app_execution_disabled is True
+    payload = build_device_policy_payload(policy)
+    assert payload['network'] == {
+        'directNetworkAccessDisabled': True,
+        'smbAccessDisabled': True,
+    }
+    assert payload['exec'] == {
+        'terminalAccessDisabled': True,
+        'appimageExecutionDisabled': True,
+        'portableAppExecutionDisabled': True,
+    }
     assert policy.is_synced is False
     assert policy.last_sync_error == 'Agent offline'
 

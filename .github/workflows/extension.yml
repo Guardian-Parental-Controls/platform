@@ -68,6 +68,9 @@ jobs:
       - name: Run TikTok utils unit tests
         run: node scripts/test-tiktok-utils.js
 
+      - name: Run browser security boundary tests
+        run: node scripts/test-security-boundaries.js
+
   # ─────────────────────────────────────────────────────────────────────────
   # Job 2: Browser integration test
   # Verifies that the extension correctly hides Google AI Mode elements and

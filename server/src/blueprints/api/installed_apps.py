@@ -107,7 +107,8 @@ def refresh_device_installed_apps(system_id):
     try:
         result = agent_refresh_installed_apps(system_id, linux_username)
     except RuntimeError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 503
+        _LOGGER.exception('Installed app refresh failed')
+        return jsonify({'success': False, 'message': 'Unable to refresh installed apps; check that the device is online'}), 503
 
     queued = bool(isinstance(result, dict) and result.get('queued'))
     status_code = 202 if queued else 200

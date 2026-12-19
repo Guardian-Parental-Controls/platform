@@ -166,7 +166,7 @@ def test_safe_requests_get_blocks_redirect_to_private_host():
     public_response.status_code = 302
     public_response.headers = {'Location': 'http://127.0.0.1/internal'}
 
-    with patch('requests.get', return_value=public_response):
+    with patch('requests.sessions.Session.request', return_value=public_response):
         with patch(
             'src.common.url_safety.socket.getaddrinfo',
             return_value=[(2, 1, 6, '', ('93.184.216.34', 0))],
@@ -177,6 +177,7 @@ def test_safe_requests_get_blocks_redirect_to_private_host():
             ]):
                 with pytest.raises(ValueError, match='blocked'):
                     safe_requests_get('https://public.example/start')
+    public_response.close.assert_called_once()
 
 
 def test_blocklist_refresh_uses_safe_requests_get(app, db_session):

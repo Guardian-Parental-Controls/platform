@@ -264,6 +264,10 @@
         const snap = q('.linux-snap');
         const bluetooth = q('.linux-bluetooth');
         const terminalAccess = q('.linux-terminal-access');
+        const directNetworkAccess = q('.linux-direct-network-access');
+        const smbAccess = q('.linux-smb-access');
+        const appimageExecution = q('.linux-appimage-execution');
+        const portableAppExecution = q('.linux-portable-app-execution');
         const supportMessage = q('.linux-support-message');
         const chromeIncognito = q('.chrome-incognito');
         const chromeSafesearch = q('.chrome-safesearch');
@@ -283,6 +287,10 @@
             snap_install_disabled: snap ? snap.checked : false,
             bluetooth_disabled: bluetooth ? bluetooth.checked : false,
             terminal_access_disabled: terminalAccess ? terminalAccess.checked : false,
+            direct_network_access_disabled: directNetworkAccess ? directNetworkAccess.checked : false,
+            smb_access_disabled: smbAccess ? smbAccess.checked : false,
+            appimage_execution_disabled: appimageExecution ? appimageExecution.checked : false,
+            portable_app_execution_disabled: portableAppExecution ? portableAppExecution.checked : false,
             support_message: supportMessage ? supportMessage.value.trim() : '',
             chrome_policies: {
                 incognito_disabled: chromeIncognito ? chromeIncognito.checked : true,

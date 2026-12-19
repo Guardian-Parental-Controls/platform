@@ -339,7 +339,8 @@ class AgentConnectionManager(metaclass=AgentConnectionManagerMeta):
                     try:
                         queue_offline_command(system_id, action, username, args)
                     except ValueError as exc:
-                        return False, str(exc), None
+                        logger.exception('Failed to queue device command')
+                        return False, 'Unable to queue device command', None
                     wake_android_for_command(system_id, action)
                     return (
                         True,
@@ -370,9 +371,10 @@ class AgentConnectionManager(metaclass=AgentConnectionManagerMeta):
             with write_lock:
                 ws.send(json.dumps(payload))
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            logger.exception('Failed to send command over WebSocket')
             with cls._manager_lock:
                 cls.pending_requests.pop(correlation_id, None)
-            return False, f"Failed to send command over WebSocket: {exc}", None
+            return False, 'Failed to send command to the device', None
 
         try:
             # Wait for response in the queue (blocking)

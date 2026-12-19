@@ -8,6 +8,7 @@ import logging
 from datetime import datetime, timezone
 
 from sqlalchemy.exc import SQLAlchemyError
+from src.common.errors import ValidationError
 
 from src.models import AgentDevice, DeviceScreenshotSettings, db
 
@@ -33,7 +34,7 @@ def compute_revision(payload: dict) -> str:
 
 def get_or_create_settings(device: AgentDevice) -> DeviceScreenshotSettings:
     if not _is_desktop_device(device):
-        raise ValueError('Screen history is only supported for Linux and Windows devices')
+        raise ValidationError('Screen history is only supported for Linux and Windows devices')
 
     settings = device.screenshot_settings
     if settings is None:
@@ -59,7 +60,7 @@ def build_settings_summary(settings: DeviceScreenshotSettings, device: AgentDevi
         'revision': settings.revision,
         'is_synced': settings.is_synced,
         'last_synced_at': settings.last_synced_at.isoformat() if settings.last_synced_at else None,
-        'last_sync_error': settings.last_sync_error,
+        'last_sync_error': 'Screenshot policy sync pending' if settings.last_sync_error else None,
         'device_label': device.display_name,
         'screenshot_count': len(device.screenshots) if device.screenshots else 0,
     }
@@ -74,16 +75,16 @@ def _coerce_bool(value, field_name: str) -> bool:
             return True
         if lowered in {'0', 'false', 'no', 'off'}:
             return False
-    raise ValueError(f'{field_name} must be a boolean')
+    raise ValidationError(f'{field_name} must be a boolean')
 
 
 def _coerce_int(value, field_name: str, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f'{field_name} must be an integer') from exc
+        raise ValidationError(f'{field_name} must be an integer') from exc
     if parsed < minimum or parsed > maximum:
-        raise ValueError(f'{field_name} must be between {minimum} and {maximum}')
+        raise ValidationError(f'{field_name} must be between {minimum} and {maximum}')
     return parsed
 
 
@@ -144,7 +145,8 @@ def sync_screenshot_policy_for_device(device: AgentDevice) -> tuple[bool, str]:
             enqueue_policy_snapshot(device.system_id, 'sync_screenshot_policy', '')
             return True, 'Queued for reconnect'
         except ValueError as exc:
-            return False, str(exc)
+            _LOGGER.exception('Failed to queue screenshot policy sync')
+            return False, 'Unable to queue screenshot policy sync'
 
     settings = get_or_create_settings(device)
     payload = build_screenshot_policy_payload(settings)

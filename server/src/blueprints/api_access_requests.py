@@ -60,7 +60,7 @@ def submit_access_request():
             },
         })
     except ValueError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
+        return jsonify({"success": False, "message": "Invalid access request"}), 400
 
     webhook_config = _get_alert_webhook_settings()
 

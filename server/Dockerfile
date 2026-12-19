@@ -3,7 +3,7 @@ FROM python:3.14-slim
 WORKDIR /app
 
 # Create instance directory for Flask app data (database)
-RUN mkdir -p /app/instance && chmod 777 /app/instance
+RUN mkdir -p /app/instance && chmod 700 /app/instance
 
 # Install apksigner for Android MDM APK checksum computation on upload
 ENV ANDROID_SDK_ROOT=/opt/android-sdk

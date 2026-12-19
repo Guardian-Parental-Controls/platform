@@ -345,6 +345,24 @@
                                     <input class="form-check-input linux-terminal-access" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-terminal-access-{{ mapping.id }}" {% if linux_policy.terminal_access_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="linux-terminal-access-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_terminal') }}</label>
                                 </div>
+                                <h6 class="fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.network_and_portable_apps') }}</h6>
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input linux-direct-network-access" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-direct-network-access-{{ mapping.id }}" {% if linux_policy.direct_network_access_disabled %}checked{% endif %}>
+                                    <label class="form-check-label small" for="linux-direct-network-access-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_direct_network_access') }}</label>
+                                    <div class="form-text small">{{ t('pages.admin_user_edit.block_direct_network_access_hint') }}</div>
+                                </div>
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input linux-smb-access" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-smb-access-{{ mapping.id }}" {% if linux_policy.smb_access_disabled %}checked{% endif %}>
+                                    <label class="form-check-label small" for="linux-smb-access-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_smb_access') }}</label>
+                                </div>
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input linux-appimage-execution" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-appimage-execution-{{ mapping.id }}" {% if linux_policy.appimage_execution_disabled %}checked{% endif %}>
+                                    <label class="form-check-label small" for="linux-appimage-execution-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_appimages') }}</label>
+                                </div>
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input linux-portable-app-execution" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-portable-app-execution-{{ mapping.id }}" {% if linux_policy.portable_app_execution_disabled %}checked{% endif %}>
+                                    <label class="form-check-label small" for="linux-portable-app-execution-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_portable_apps') }}</label>
+                                </div>
                                 <div class="mb-3">
                                     <label class="form-label fw-bold small text-muted text-uppercase mb-1" style="font-size: 0.7rem;" for="linux-support-{{ mapping.id }}">{{ t('pages.admin_user_edit.support_message') }}</label>
                                     <input type="text" class="form-control form-control-sm linux-support-message" data-mapping-id="{{ mapping.id }}" id="linux-support-{{ mapping.id }}" maxlength="500" value="{{ linux_policy.support_message }}">

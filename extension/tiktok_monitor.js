@@ -157,6 +157,6 @@ function startMonitoring() {
     monitorInterval = setInterval(checkState, 1000);
 }
 
-if (window.location.hostname.includes('tiktok.com')) {
+if (isTiktokHostname(window.location.hostname)) {
     startMonitoring();
 }

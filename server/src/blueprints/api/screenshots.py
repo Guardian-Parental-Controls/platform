@@ -1,6 +1,7 @@
 """REST API for desktop device screenshot history."""
 
 import logging
+from src.common.errors import public_error_message
 
 from flask import Blueprint, jsonify, request, session, send_file
 from io import BytesIO
@@ -56,7 +57,7 @@ def get_device_screenshot_settings(system_id):
     try:
         settings = get_or_create_settings(device)
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid screenshot settings')}), 400
 
     return jsonify({
         'success': True,
@@ -81,7 +82,7 @@ def update_device_screenshot_settings(system_id):
         from src.models import db
         db.session.commit()
     except ValueError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 400
+        return jsonify({'success': False, 'message': public_error_message(exc, 'Invalid screenshot settings')}), 400
 
     sync_success = False
     sync_message = None
@@ -95,7 +96,7 @@ def update_device_screenshot_settings(system_id):
         'success': True,
         'settings': build_settings_summary(settings, device),
         'sync_success': sync_success,
-        'sync_message': sync_message,
+        'sync_message': ('Queued for reconnect' if queued else 'Screenshot policy synchronized') if sync_success else 'Screenshot policy sync failed',
         'queued': queued,
     }), status_code
 
@@ -116,7 +117,7 @@ def sync_device_screenshot_settings(system_id):
     status_code = 202 if queued else (200 if success else 409)
     return jsonify({
         'success': success,
-        'message': message,
+        'message': ('Queued for reconnect' if queued else 'Screenshot policy synchronized') if success else 'Screenshot policy sync failed',
         'settings': build_settings_summary(settings, device),
         'queued': queued,
     }), status_code
@@ -182,7 +183,8 @@ def capture_device_screenshot(system_id):
     try:
         result = AgentClient(system_id).capture_screenshot(linux_username)
     except RuntimeError as exc:
-        return jsonify({'success': False, 'message': str(exc)}), 409
+        _LOGGER.exception('Screenshot capture failed')
+        return jsonify({'success': False, 'message': 'Unable to capture a screenshot; check that the device is online'}), 409
 
     queued = bool(isinstance(result, dict) and result.get('queued'))
     status_code = 202 if queued else 200

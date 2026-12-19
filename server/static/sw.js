@@ -1,4 +1,6 @@
-const CACHE_NAME = 'guardian-shell-v2';
+// GUARDIAN_VERSION is injected by /sw.js so an upgrade changes the worker bytes.
+const CACHE_PREFIX = 'guardian-shell-';
+const CACHE_NAME = `${CACHE_PREFIX}${GUARDIAN_VERSION}`;
 const SHELL_ASSETS = [
   '/static/css/style.css',
   '/static/css/guardian-wizard.css',
@@ -14,56 +16,58 @@ const SHELL_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
+  const requests = SHELL_ASSETS.map((asset) => new Request(
+    `${asset}?v=${encodeURIComponent(GUARDIAN_VERSION)}`,
+    { cache: 'reload' },
+  ));
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting()),
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting()),
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+      Promise.all(keys.filter((key) =>
+        key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME,
+      ).map((key) => caches.delete(key))),
     ).then(() => self.clients.claim()),
   );
 });
 
-function isNetworkFirst(url) {
-  return url.pathname.startsWith('/api/')
-    || url.pathname.startsWith('/ui/fragment/')
-    || url.pathname.startsWith('/ws')
-    || url.pathname.endsWith('.js');
-}
-
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-  if (event.request.method !== 'GET') {
-    return;
-  }
-
-  if (isNetworkFirst(url)) {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request)),
-    );
+  // Never cache authenticated pages, API data, or SPA fragments.
+  if (url.origin !== self.location.origin
+      || event.request.method !== 'GET'
+      || !url.pathname.startsWith('/static/')) {
     return;
   }
 
-  if (url.pathname.startsWith('/static/')) {
-    event.respondWith(
-      caches.match(event.request).then((cached) => {
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    if (!url.pathname.endsWith('.js')) {
+      const cached = await cache.match(event.request);
+      if (cached) {
+        return cached;
+      }
+    }
+    try {
+      // A miss must also revalidate the browser's separate HTTP cache.
+      const response = await fetch(event.request, { cache: 'no-cache' });
+      if (response.ok) {
+        // Keep cache failures from turning a successful asset load into an error.
+        event.waitUntil(cache.put(event.request, response.clone()).catch(() => {}));
+      }
+      return response;
+    } catch (error) {
+      if (url.pathname.endsWith('.js')) {
+        const cached = await cache.match(event.request);
         if (cached) {
           return cached;
         }
-        return fetch(event.request).then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        });
-      }),
-    );
-  }
+      }
+      throw error;
+    }
+  })());
 });

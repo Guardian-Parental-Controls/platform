@@ -147,13 +147,12 @@ class OIDCHelper:
     def _log_refresh_http_error(status_code, oauth_error, exc, is_transient: bool) -> None:
         if oauth_error in _EXPECTED_AUTH_FAILURE_ERRORS or status_code in (401, 403):
             logger.info(
-                "OIDC token refresh rejected by provider (status %s, error %s)",
+                "OIDC token refresh rejected by provider (status %s)",
                 status_code,
-                oauth_error or 'unknown',
             )
             return
         log = logger.warning if is_transient else logger.error
-        log("HTTP error during OIDC token refresh (status %s): %s", status_code, exc)
+        log("HTTP error during OIDC token refresh (status %s)", status_code)
 
     @property
     def is_enabled(self):
@@ -273,7 +272,7 @@ class OIDCHelper:
         }
 
         max_attempts = self._refresh_max_attempts()
-        logger.info("Refreshing OIDC tokens at token endpoint: %s", token_endpoint)
+        logger.info("Refreshing OIDC tokens.")
 
         for attempt in range(1, max_attempts + 1):
             try:
@@ -302,7 +301,7 @@ class OIDCHelper:
                     continue
                 self._log_refresh_http_error(status_code, oauth_error, exc, is_transient)
                 raise OIDCRefreshError(
-                    f"OIDC token refresh failed with HTTP status {status_code}: {exc}",
+                    f"OIDC token refresh failed with HTTP status {status_code}",
                     is_transient=is_transient,
                     status_code=status_code,
                     oauth_error=oauth_error,
@@ -310,20 +309,18 @@ class OIDCHelper:
             except requests.RequestException as exc:
                 if attempt < max_attempts:
                     logger.warning(
-                        "OIDC token refresh attempt %s/%s failed with network error; retrying: %s",
+                        "OIDC token refresh attempt %s/%s failed with network error; retrying.",
                         attempt,
                         max_attempts,
-                        exc,
                     )
                     time.sleep(1)
                     continue
                 logger.warning(
-                    "Network error during OIDC token refresh after %s attempts: %s",
+                    "Network error during OIDC token refresh after %s attempts.",
                     max_attempts,
-                    exc,
                 )
                 raise OIDCRefreshError(
-                    f"OIDC token refresh failed due to network error: {exc}",
+                    "OIDC token refresh failed due to network error",
                     is_transient=True,
                 ) from exc
             except ValueError as exc:
@@ -335,9 +332,9 @@ class OIDCHelper:
                     )
                     time.sleep(1)
                     continue
-                logger.warning("Failed to parse OIDC token response after %s attempts: %s", max_attempts, exc)
+                logger.warning("Failed to parse OIDC token response after %s attempts.", max_attempts)
                 raise OIDCRefreshError(
-                    f"OIDC token refresh returned invalid response: {exc}",
+                    "OIDC token refresh returned invalid response",
                     is_transient=True,
                 ) from exc
 
