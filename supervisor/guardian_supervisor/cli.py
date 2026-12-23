@@ -59,7 +59,8 @@ def build_parser():
     parser.add_argument('--token-file', help='Path to mode-0600 workspace token file.')
     parser.add_argument('--state-dir', help='Private supervisor state directory.')
     parser.add_argument('--workspaces-root', help='Root directory for workspace volumes.')
-    parser.add_argument('--images-file', help='Pinned local image catalogue JSON.')
+    parser.add_argument('--images-file', help='Signed local image catalogue JSON.')
+    parser.add_argument('--image-trusted-keys', help='Trusted Ed25519 catalogue key map JSON.')
     parser.add_argument('--podman', help='Absolute path to Podman.')
     parser.add_argument('--poll-interval', help='Poll interval in seconds.')
     parser.add_argument('--supervisor-id', help='Supervisor host identifier.')
@@ -79,6 +80,7 @@ def main(argv=None):
             state_dir=args.state_dir,
             workspaces_root=args.workspaces_root,
             images_file=args.images_file,
+            image_trusted_keys_file=args.image_trusted_keys,
             env=dict(os.environ, **{
                 key: value for key, value in {
                     'GUARDIAN_SUPERVISOR_PODMAN': args.podman,

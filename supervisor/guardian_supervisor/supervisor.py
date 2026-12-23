@@ -17,8 +17,10 @@ from .errors import (  # noqa: F401  (ApiError used by callers/tests)
 from .images import ImageCatalogue
 from .runtime import PodmanRuntime, WorkspaceSpec
 from .security import (
+    isoformat_z,
     key_id_for,
     load_or_create_signing_key,
+    parse_iso_datetime,
     public_key_b64,
     utc_now,
 )
@@ -53,6 +55,9 @@ ACTION_LABELS = {
 }
 DETAIL_MAX = 255
 HEARTBEAT_SECONDS = 60.0
+SESSION_STARTED_AT = 'session_started_at'
+RESTART_BLOCK_REVISION = 'auto_restart_block_revision'
+RESTART_BLOCK_DETAIL = 'auto_restart_block_detail'
 
 
 class WorkspaceSupervisor:
@@ -66,7 +71,9 @@ class WorkspaceSupervisor:
         self.runtime = runtime or PodmanRuntime(config.podman_path)
         self.paths = paths or WorkspacePaths(config.workspaces_root)
         self.store = store or LocalAuditStore(config.state_dir / 'supervisor.db')
-        self.images = images or ImageCatalogue.load(config.images_file)
+        self.images = images or ImageCatalogue.load(
+            config.images_file, config.image_trusted_keys_file,
+        )
         self._clock = clock or time.monotonic
         self._sleep = sleeper or time.sleep
         self._key = None
@@ -275,6 +282,12 @@ class WorkspaceSupervisor:
             action, 'applied', detail=detail, bootstrap=bootstrap,
             data={'requested_action': action, 'observed_state': observed},
         )
+        self._clear_restart_block()
+        if observed in {'stopped', 'deleted'} or action == 'stop':
+            self._clear_session_start()
+        elif observed == 'running' and action in {'launch', 'reset_tools', 'reset_clean'}:
+            if action != 'launch' or not self.store.get_meta(SESSION_STARTED_AT):
+                self.store.set_meta(SESSION_STARTED_AT, isoformat_z(utc_now()))
         result = {
             'state': observed,
             'detail': detail,
@@ -285,6 +298,76 @@ class WorkspaceSupervisor:
             self._action_results[bootstrap_revision] = {'action': action, **result}
         return result
 
+    # ------------------------------------------------------- local limits
+
+    def _clear_session_start(self):
+        self.store.set_meta(SESSION_STARTED_AT, '')
+
+    def _clear_restart_block(self):
+        self.store.set_meta(RESTART_BLOCK_REVISION, '')
+        self.store.set_meta(RESTART_BLOCK_DETAIL, '')
+
+    def _limits(self, bootstrap):
+        policy = bootstrap.get('policy') or {}
+        quotas = policy.get('quotas') if isinstance(policy, dict) else None
+        if not isinstance(quotas, dict):
+            raise BoundaryError('Workspace policy is missing quota settings.')
+        disk_mb = quotas.get('disk_mb')
+        session_minutes = quotas.get('session_minutes')
+        if isinstance(disk_mb, bool) or not isinstance(disk_mb, int) or not 512 <= disk_mb <= 51200:
+            raise BoundaryError('Workspace disk quota is outside the supported range.')
+        if isinstance(session_minutes, bool) or not isinstance(session_minutes, int) or not 15 <= session_minutes <= 480:
+            raise BoundaryError('Workspace session limit is outside the supported range.')
+        return disk_mb * 1024 * 1024, session_minutes * 60
+
+    def _limit_stop(self, action, detail, bootstrap):
+        self._append_event(action, 'requested', bootstrap=bootstrap, data={'limit': action})
+        try:
+            self.runtime.stop(self.public_id)
+        except Exception as exc:  # noqa: BLE001
+            if not isinstance(exc, SupervisorError):
+                wrapped = RuntimeFailure(str(exc) or 'Workspace stop failed.')
+                wrapped.__cause__ = exc
+                exc = wrapped
+            self._append_event(
+                action, 'failed', detail=str(exc), bootstrap=bootstrap,
+                data={'limit': action, 'error_type': type(exc).__name__},
+            )
+            setattr(exc, 'supervisor_audited', True)
+            raise exc
+        self._append_event(action, 'applied', detail=detail, bootstrap=bootstrap, data={'limit': action})
+        self.store.set_meta(RESTART_BLOCK_REVISION, str(bootstrap.get('desired_revision') or 0))
+        self.store.set_meta(RESTART_BLOCK_DETAIL, detail)
+        self._clear_session_start()
+        return {'state': 'stopped', 'detail': detail, 'ack_revision': None, 'failure_key': None}
+
+    def _enforce_running_limits(self, bootstrap):
+        quota, session_seconds = self._limits(bootstrap)
+        started_raw = self.store.get_meta(SESSION_STARTED_AT)
+        now = utc_now()
+        if not started_raw:
+            self.store.set_meta(SESSION_STARTED_AT, isoformat_z(now))
+        else:
+            try:
+                started = parse_iso_datetime(started_raw)
+            except (TypeError, ValueError):
+                started = now
+                self.store.set_meta(SESSION_STARTED_AT, isoformat_z(now))
+            if (now - started).total_seconds() >= session_seconds:
+                return self._limit_stop(
+                    'session_limit',
+                    'Session time limit reached; the workspace was saved and stopped.',
+                    bootstrap,
+                )
+        usage = self.paths.usage_bytes(self.public_id)
+        if usage > quota:
+            return self._limit_stop(
+                'storage_limit',
+                'Workspace storage quota exceeded; the workspace was stopped.',
+                bootstrap,
+            )
+        return None
+
     def _reconcile(self, bootstrap):
         desired_state = bootstrap.get('desired_state')
         if desired_state not in DESIRED_STATES:
@@ -292,7 +375,21 @@ class WorkspaceSupervisor:
         status = self.runtime.status(self.public_id)
         if desired_state == 'running':
             if status == 'running':
+                limited = self._enforce_running_limits(bootstrap)
+                if limited is not None:
+                    return limited
                 return {'state': 'running', 'detail': 'Workspace is running.', 'ack_revision': None, 'failure_key': None}
+            blocked_revision = self.store.get_meta(RESTART_BLOCK_REVISION)
+            if blocked_revision:
+                try:
+                    blocked_number = int(blocked_revision)
+                except ValueError:
+                    blocked_number = -1
+                revision = bootstrap.get('desired_revision') or 0
+                if blocked_number >= revision:
+                    detail = self.store.get_meta(RESTART_BLOCK_DETAIL) or 'Workspace was stopped by a local limit.'
+                    return {'state': 'stopped', 'detail': detail, 'ack_revision': None, 'failure_key': None}
+                self._clear_restart_block()
             return self._execute_action('launch', bootstrap, ack_revision=None)
         if desired_state == 'paused':
             if status == 'paused':

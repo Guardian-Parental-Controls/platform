@@ -38,6 +38,15 @@ def isoformat_z(value: datetime) -> str:
     return ensure_utc(value).isoformat().replace('+00:00', 'Z')
 
 
+def parse_iso_datetime(value: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('timestamp is required')
+    parsed = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+    if parsed.tzinfo is None:
+        raise ValueError('timestamp must include a timezone')
+    return parsed.astimezone(timezone.utc)
+
+
 def canonical_json(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 

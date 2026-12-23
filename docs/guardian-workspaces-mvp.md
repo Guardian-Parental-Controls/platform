@@ -62,8 +62,10 @@ delivered:
   pinned local image with rootless Podman, `--pull=never`, read-only rootfs,
   dropped capabilities, `no-new-privileges`, resource limits and
   `--network=none`. See `supervisor/README.md` for the remaining gaps: it still
-  shares the supervisor host UID across workspaces, does not verify signed
-  images yet, and does not enforce continuous disk quotas or session timers.
+  shares the supervisor host UID across workspaces. Disk usage and session
+  limits are enforced on each polling cycle, not by a kernel quota or timer;
+  the local image catalogue is signature-verified, but registry blob provenance
+  remains a release pipeline gate.
 - No VM guest image or streaming viewer, GPU/USB research profile, Hyper-V,
   WSL2 or Windows supervisor implementation.
 - No real package download proxy, quarantine store, scanner engine, SBOM

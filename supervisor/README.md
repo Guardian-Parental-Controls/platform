@@ -16,8 +16,10 @@ It cannot send commands, environment variables, mounts or image URLs.
 - Performs `launch`, `pause`, `stop`, `reset_tools`, `reset_clean` and `delete`
   through fixed rootless Podman arguments built in `runtime.py`.
 - Enforces workspace directory layout (`project` and `env` under the managed
-  root), rejects symlinked workspace paths and checks the disk quota before a
-  launch.
+  root), rejects symlinked workspace paths, checks the disk quota before launch
+  and on every polling cycle while running, and enforces the policy session
+  time limit. Crossing a limit stops the workspace, records an audit event and
+  blocks automatic relaunch until the parent changes the desired revision.
 - Runs rootless Podman with `--pull=never`, a pinned local image ID, read-only
   root filesystem, tmpfs `/tmp` and `/run`, all capabilities dropped,
   `no-new-privileges`, PID/memory/CPU limits and `--network=none`.
@@ -37,11 +39,13 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
   host identities are not implemented yet.
 - The container has no network (`--network=none`). The gateway lanes, web proxy,
   package mirror/gate, scanners and project grants are not implemented.
-- The local image catalogue is an operator-maintained trust anchor
-  (`profile@version -> local sha256 image ID`). Cryptographic verification of a
-  signed guest image is not implemented yet.
-- Disk quota is checked before launch, not enforced continuously; session time
-  limits and snapshots/exports are not implemented.
+- The local image catalogue is verified as an Ed25519-signed manifest against
+  locally trusted keys (`profile@version -> local sha256 image ID`). Signature
+  verification of the image blobs/registry provenance itself remains a build
+  pipeline gate, not a supervisor responsibility.
+- Disk usage and session time are checked on each supervisor polling cycle,
+  not by a kernel quota or timer; snapshots and export foundations are not
+  implemented yet.
 - Package reports and review requests are handled via the control-plane API /
   `scripts/workspace_simulator.py`, not yet by this daemon.
 - There is no child viewer yet.
@@ -64,15 +68,26 @@ install -m 600 /dev/null ~/.local/state/guardian-workspace-supervisor/token
 printf '%s\n' 'gws_sup_REPLACE_WITH_TOKEN' > ~/.local/state/guardian-workspace-supervisor/token
 ```
 
-Example pinned image catalogue (`images.json`):
-```json
-{
-  "starter@mvp-1": "sha256:REPLACE_WITH_LOCAL_IMAGE_ID"
-}
+Signed image catalogue workflow (the image must already exist in rootless
+Podman storage; `--pull=never` means no automatic pulls):
+
+```bash
+cd platform
+mkdir -p ~/.local/state/guardian-workspace-supervisor
+PYTHONPATH=supervisor ./server/.venv/bin/python -m guardian_supervisor.catalogue keygen \
+  --key-file ~/.local/state/guardian-workspace-supervisor/catalogue_signing.pem \
+  --trusted-keys ~/.local/state/guardian-workspace-supervisor/image_trusted_keys.json
+# Note the printed key id.
+printf '%s\n' '{"starter@mvp-1":"sha256:REPLACE_WITH_LOCAL_IMAGE_ID"}' > /tmp/entries.json
+PYTHONPATH=supervisor ./server/.venv/bin/python -m guardian_supervisor.catalogue sign \
+  --key-file ~/.local/state/guardian-workspace-supervisor/catalogue_signing.pem \
+  --key-id REPLACE_WITH_KEY_ID --entries /tmp/entries.json \
+  --out ~/.local/state/guardian-workspace-supervisor/images.json
 ```
 
-The image must already exist in rootless Podman storage (`--pull=never`). There
-is no URL field; the control plane cannot supply an image reference.
+There is no URL field; the control plane cannot supply an image reference. An
+unsigned flat map, a tampered manifest, a manifest signed by an untrusted key,
+or a missing trusted-key file fails closed at startup.
 
 Run one reconciliation cycle:
 ```bash
@@ -84,6 +99,7 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m guardian_supervisor \
   --state-dir ~/.local/state/guardian-workspace-supervisor \
   --workspaces-root ~/.local/share/guardian-workspaces \
   --images-file ~/.local/state/guardian-workspace-supervisor/images.json \
+  --image-trusted-keys ~/.local/state/guardian-workspace-supervisor/image_trusted_keys.json \
   --once
 ```
 Or install the package into a dedicated service environment:

@@ -7,7 +7,9 @@ from guardian_supervisor.audit import compute_batch_hash
 from guardian_supervisor.config import SupervisorConfig
 from guardian_supervisor.errors import ApiError, BoundaryError, RuntimeFailure
 from guardian_supervisor.images import ImageCatalogue
-from guardian_supervisor.security import GENESIS_HASH, canonical_json, utc_now
+from datetime import timedelta
+
+from guardian_supervisor.security import GENESIS_HASH, canonical_json, isoformat_z, utc_now
 from guardian_supervisor.storage import WorkspacePaths
 from guardian_supervisor.supervisor import DESIRED_STATES, REQUIRED_BOUNDARY, WorkspaceSupervisor
 
@@ -362,3 +364,48 @@ def test_reconcile_desired_state_when_pending_action_was_cleared(tmp_path):
     result = supervisor.tick()
     assert result['state'] == 'deleted'
     assert not (tmp_path / 'workspaces' / WS_ID).exists()
+
+
+def test_session_limit_stops_and_blocks_auto_restart_until_new_revision(tmp_path):
+    supervisor, api, runtime, _paths, store = make_supervisor(tmp_path)
+    assert supervisor.tick()['state'] == 'running'
+    store.set_meta('session_started_at', isoformat_z(utc_now() - timedelta(minutes=121)))
+    api.bootstrap['pending_action'] = None
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert 'Session time limit' in result['detail']
+    assert runtime.container == 'stopped'
+    assert ('stop',) in runtime.calls
+    stops = [call for call in runtime.calls if call[0] == 'stop']
+    assert len(stops) == 1
+
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert 'Session time limit' in result['detail']
+    assert [call for call in runtime.calls if call[0] == 'stop'] == stops
+
+    api.bootstrap.update(desired_revision=2, pending_action='launch', desired_state='running')
+    result = supervisor.tick()
+    assert result['state'] == 'running'
+    assert result['ack_revision'] == 2
+    assert [call[0] for call in runtime.calls].count('launch') == 2
+
+
+def test_continuous_disk_quota_stops_running_workspace(tmp_path):
+    bootstrap = make_bootstrap()
+    bootstrap['policy']['quotas']['disk_mb'] = 512
+    supervisor, api, runtime, paths, store = make_supervisor(tmp_path, bootstrap=bootstrap)
+    assert supervisor.tick()['state'] == 'running'
+    api.bootstrap['pending_action'] = None
+    big = paths.layout(WS_ID)['project'] / 'oversized.bin'
+    with big.open('wb') as handle:
+        handle.truncate(513 * 1024 * 1024)
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert 'storage quota exceeded' in result['detail']
+    assert runtime.container == 'stopped'
+    assert ('stop',) in runtime.calls
+
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert [call[0] for call in runtime.calls].count('stop') == 1
