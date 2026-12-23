@@ -415,5 +415,10 @@ def summary(workspace_ref):
         if not str(days_raw).isdigit():
             return _api_error('days must be a positive whole number.', 'invalid_request', 400)
         days = int(days_raw)
-    result = summarize_workspace(workspace, presentation_mode=mode, days=days)
+    if request.args.get('narrative') in {'1', 'true', 'yes'}:
+        from src.workspaces.ai_summary import generate_grounded_summary
+        provider = current_app.extensions.get('guardian_workspace_summary_provider')
+        result = generate_grounded_summary(workspace, presentation_mode=mode, days=days, provider=provider)
+    else:
+        result = summarize_workspace(workspace, presentation_mode=mode, days=days)
     return jsonify({'success': True, 'summary': result, 'workspace_id': workspace.public_id})
