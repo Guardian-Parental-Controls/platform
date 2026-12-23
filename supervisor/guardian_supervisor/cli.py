@@ -61,6 +61,8 @@ def build_parser():
     parser.add_argument('--workspaces-root', help='Root directory for workspace volumes.')
     parser.add_argument('--images-file', help='Signed local image catalogue JSON.')
     parser.add_argument('--image-trusted-keys', help='Trusted Ed25519 catalogue key map JSON.')
+    parser.add_argument('--gateway-admin-url', help='Loopback workspace gateway admin URL.')
+    parser.add_argument('--gateway-admin-token-file', help='Path to mode-0600 gateway admin token file.')
     parser.add_argument('--podman', help='Absolute path to Podman.')
     parser.add_argument('--poll-interval', help='Poll interval in seconds.')
     parser.add_argument('--supervisor-id', help='Supervisor host identifier.')
@@ -81,6 +83,8 @@ def main(argv=None):
             workspaces_root=args.workspaces_root,
             images_file=args.images_file,
             image_trusted_keys_file=args.image_trusted_keys,
+            gateway_admin_url=args.gateway_admin_url,
+            gateway_admin_token_file=args.gateway_admin_token_file,
             env=dict(os.environ, **{
                 key: value for key, value in {
                     'GUARDIAN_SUPERVISOR_PODMAN': args.podman,

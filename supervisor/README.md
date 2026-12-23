@@ -35,6 +35,16 @@ It cannot send commands, environment variables, mounts or image URLs.
   failed upload leaves the queue intact and retries with the same deterministic
   batch id so replay is idempotent.
 - Never passes the supervisor token into Podman's environment.
+- Optionally keeps a loopback workspace gateway policy in sync with the
+  control plane: `web_enabled` plus active, unexpired project network grants
+  are mapped to gateway destinations (exact hosts, `http`/`https` only; other
+  grant protocols are omitted rather than widened) while preserving gateway
+  package mirror routes. Gateway audit events are polled into the local
+  append-only queue so they are signed into control-plane audit batches.
+- If a configured gateway is unreachable while the workspace should be
+  running, the supervisor stops the workspace, records a `gateway_sync`
+  failure event, and holds until the gateway returns. Stop/pause/delete
+  actions still proceed.
 
 ## Explicit limitations of this increment
 
@@ -42,8 +52,14 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
 
 - Workspaces still share the supervisor's host UID. Per-workspace dedicated
   host identities are not implemented yet.
-- The container has no network (`--network=none`). The gateway lanes, web proxy,
-  package mirror/gate, scanners and project grants are not implemented.
+- The container has no network (`--network=none`). The gateway proxy and
+  package gate services exist as separate loopback services, but host-level
+  network redirection/enforcement from the workspace to those listeners is not
+  wired into the container runtime yet. `network_runtime_label` reports
+  `gateway-configured` when a gateway admin is configured and audit-forwarding
+  is active; it does not claim enforced containment.
+- Gateway policy sync preserves existing gateway `package_mirrors`; the
+  supervisor does not provision mirrors or wire package clients to them yet.
 - The local image catalogue is verified as an Ed25519-signed manifest against
   locally trusted keys (`profile@version -> local sha256 image ID`). Signature
   verification of the image blobs/registry provenance itself remains a build
@@ -52,9 +68,13 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
   not by a kernel quota or timer. Snapshot capture/restore exists as a safe
   local foundation, but scheduled snapshot policy and user-facing export are
   not implemented yet.
-- Package reports and review requests are handled via the control-plane API /
-  `scripts/workspace_simulator.py`, not yet by this daemon.
-- There is no child viewer yet.
+- Package reports and review requests can be submitted through the loopback
+  services (`guardian-package-gate`, `guardian-review-runner`,
+  `guardian-transfer`, `guardian-viewer`) or `scripts/workspace_simulator.py`;
+  the supervisor daemon does not embed a package/review queue.
+- The child viewer (`platform/viewer`) is a separate local web shell that
+  talks to the supervisor API; it is not a remote desktop or display
+  transport and is not started by the supervisor.
 - Pause/resume works while the container exists; a launch after the container
   was removed creates a fresh container using the preserved project/env
   directories.
@@ -106,8 +126,15 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m guardian_supervisor \
   --workspaces-root ~/.local/share/guardian-workspaces \
   --images-file ~/.local/state/guardian-workspace-supervisor/images.json \
   --image-trusted-keys ~/.local/state/guardian-workspace-supervisor/image_trusted_keys.json \
+  --gateway-admin-url http://127.0.0.1:8765 \
+  --gateway-admin-token-file ~/.local/state/guardian-workspace-supervisor/gateway_admin_token \
   --once
 ```
+`--gateway-admin-url` and `--gateway-admin-token-file` (or
+`GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_URL` and
+`GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_TOKEN_FILE`) are optional and accept only
+loopback HTTP URLs. The gateway admin token is never forwarded into the
+workspace container.
 Or install the package into a dedicated service environment:
 ```bash
 python -m pip install ./platform/supervisor

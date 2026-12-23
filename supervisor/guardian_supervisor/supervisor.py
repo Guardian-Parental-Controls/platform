@@ -11,8 +11,15 @@ from .errors import (  # noqa: F401  (ApiError used by callers/tests)
     ApiError,
     BoundaryError,
     ConfigError,
+    GatewayError,
     RuntimeFailure,
     SupervisorError,
+)
+from .gateway import (
+    GatewayAdminClient,
+    build_gateway_policy,
+    gateway_event_to_local,
+    gateway_policy_changed,
 )
 from .images import ImageCatalogue
 from .runtime import PodmanRuntime, WorkspaceSpec
@@ -62,11 +69,13 @@ RESTART_BLOCK_DETAIL = 'auto_restart_block_detail'
 SERVICE_ACTIVE = 'service_active'
 REGISTERED_KEY_ID = 'registered_key_id'
 CRASH_DETAIL = 'Workspace was recovered after an unexpected supervisor exit and left stopped. Use Launch to start it again.'
+GATEWAY_AUDIT_LAST_SEQ = 'gateway_audit_last_seq'
+GATEWAY_SYNC_STATE = 'gateway_sync_state'
 
 
 class WorkspaceSupervisor:
     def __init__(self, config, *, api=None, runtime=None, store=None, paths=None,
-                 images=None, snapshots=None, clock=None, sleeper=None):
+                 images=None, snapshots=None, gateway=None, clock=None, sleeper=None):
         self.config = config
         self.log = logging.getLogger('guardian_supervisor')
         self.api = api or WorkspaceApiClient(
@@ -79,6 +88,9 @@ class WorkspaceSupervisor:
             config.images_file, config.image_trusted_keys_file,
         )
         self.snapshots = snapshots or SnapshotStore(config.state_dir)
+        if gateway is None and getattr(config, 'gateway_admin_url', ''):
+            gateway = GatewayAdminClient(config.gateway_admin_url, config.gateway_admin_token)
+        self.gateway = gateway
         self._clock = clock or time.monotonic
         self._sleep = sleeper or time.sleep
         self._key = None
@@ -148,7 +160,7 @@ class WorkspaceSupervisor:
 
     # --------------------------------------------------------------- events
 
-    def _append_event(self, action, outcome, *, detail='', bootstrap=None, data=None):
+    def _append_event(self, action, outcome, *, detail='', bootstrap=None, data=None, event_type='lifecycle'):
         bootstrap = bootstrap or {}
         payload = dict(data or {})
         payload.update({
@@ -159,7 +171,7 @@ class WorkspaceSupervisor:
             'detail': (detail or '')[:1000],
         })
         return self.store.append_event(
-            event_type='lifecycle',
+            event_type=event_type,
             action=f'workspace.{action}',
             actor='supervisor',
             outcome=outcome,
@@ -210,7 +222,7 @@ class WorkspaceSupervisor:
         payload = {
             'runtime': 'rootless-podman',
             'runtime_mode': 'rootless',
-            'network': 'none',
+            'network': self.network_runtime_label,
             'profile_key': (bootstrap.get('profile') or {}).get('key'),
             'policy_version': bootstrap.get('policy_version'),
             'disk_used_bytes': usage,
@@ -492,6 +504,98 @@ class WorkspaceSupervisor:
         self._last_report_at = now
         return True
 
+    # -------------------------------------------------------------- gateway
+
+    def _gateway_must_hold(self, bootstrap):
+        if self.gateway is None:
+            return False
+        if bootstrap.get('desired_state') != 'running':
+            return False
+        return bootstrap.get('pending_action') not in {'pause', 'stop', 'delete'}
+
+    def _record_gateway_failure(self, bootstrap, detail):
+        if self.store.get_meta(GATEWAY_SYNC_STATE) == 'failed':
+            return
+        self._append_event(
+            'gateway_sync', 'failed', detail=(detail or '')[:DETAIL_MAX], bootstrap=bootstrap,
+            data={'error': (detail or '')[:500]}, event_type='gateway_sync',
+        )
+        self.store.set_meta(GATEWAY_SYNC_STATE, 'failed')
+
+    def _stop_for_gateway_failure(self, bootstrap, detail):
+        self._record_gateway_failure(bootstrap, detail)
+        try:
+            status = self.runtime.status(self.public_id)
+            if status in {'running', 'paused'}:
+                self.runtime.stop(self.public_id)
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeFailure(str(exc) or 'Workspace could not be stopped after a gateway failure.') from exc
+
+    def _poll_gateway_audit(self):
+        if self.gateway is None:
+            return 0
+        raw = self.store.get_meta(GATEWAY_AUDIT_LAST_SEQ) or '0'
+        try:
+            last = int(raw)
+        except (TypeError, ValueError):
+            last = 0
+        if last < 0:
+            last = 0
+        forwarded = 0
+        for _ in range(20):
+            page = self.gateway.get_audit(after=last, limit=500)
+            events = page.get('events') if isinstance(page, dict) else None
+            if not isinstance(events, list):
+                raise GatewayError('Gateway audit response is invalid.')
+            if not events:
+                break
+            advanced = False
+            for event in events:
+                if not isinstance(event, dict):
+                    raise GatewayError('Gateway audit event is invalid.')
+                seq = event.get('seq')
+                if isinstance(seq, bool) or not isinstance(seq, int) or seq <= last:
+                    raise GatewayError('Gateway audit events are out of order.')
+                local = gateway_event_to_local(event, self.public_id)
+                self.store.append_event(**local)
+                last = seq
+                forwarded += 1
+                self.store.set_meta(GATEWAY_AUDIT_LAST_SEQ, str(last))
+                advanced = True
+            if len(events) < 500 or not advanced:
+                break
+        return forwarded
+
+    def _sync_gateway(self, bootstrap):
+        if self.gateway is None:
+            return False
+        existing = self.gateway.get_policy()
+        desired = build_gateway_policy(bootstrap, existing)
+        changed = gateway_policy_changed(existing, desired)
+        if changed:
+            self.gateway.replace_policy(desired)
+        self._poll_gateway_audit()
+        if self.store.get_meta(GATEWAY_SYNC_STATE) == 'failed':
+            self.store.set_meta(GATEWAY_SYNC_STATE, '')
+            self._append_event(
+                'gateway_sync', 'applied',
+                detail='Workspace gateway policy synchronized after an outage.',
+                bootstrap=bootstrap,
+                data={
+                    'policy_version': bootstrap.get('policy_version'),
+                    'web_enabled': desired['web_enabled'],
+                    'active_grants': len(desired['grants']),
+                },
+                event_type='gateway_sync',
+            )
+        return changed
+
+    @property
+    def network_runtime_label(self):
+        return 'gateway-configured' if self.gateway is not None else 'none'
+
     # -------------------------------------------------------- crash recovery
 
     def begin_service(self):
@@ -557,10 +661,31 @@ class WorkspaceSupervisor:
         recovery_detail = None
         if self._recovering:
             recovery_detail = self._recover_after_crash(bootstrap)
+        gateway_failure = None
+        if self.gateway is not None:
+            try:
+                self._sync_gateway(bootstrap)
+            except GatewayError as exc:
+                detail = str(exc) or 'Workspace gateway policy synchronization failed.'
+                if self._gateway_must_hold(bootstrap):
+                    self._stop_for_gateway_failure(bootstrap, detail)
+                    gateway_failure = (
+                        'Network access is held closed because the workspace gateway is unavailable: '
+                        + detail
+                    )[:DETAIL_MAX]
+                else:
+                    self.log.warning(
+                        'Gateway sync failed while applying a shutdown action for %s: %s',
+                        self.public_id, detail,
+                    )
         failure_key = (revision, desired_state, pending_action)
         flushed = 0
         try:
-            if recovery_detail and pending_action != 'delete' and desired_state != 'deleted':
+            if gateway_failure:
+                state = 'error'
+                detail = gateway_failure
+                ack_revision = None
+            elif recovery_detail and pending_action != 'delete' and desired_state != 'deleted':
                 state = 'stopped'
                 detail = recovery_detail
                 ack_revision = revision if pending_action else None

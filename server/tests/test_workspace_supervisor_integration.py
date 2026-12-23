@@ -330,3 +330,96 @@ def test_package_gate_report_bridge_reaches_control_plane(
     assert decisions[0]['name'] == 'lookalike'
     assert decisions[0]['verdict'] == 'blocked'
     assert WorkspacePackageDecision.query.filter_by(workspace_id=workspace_row.id).count() == 1
+
+
+def test_gateway_policy_and_audit_sync_end_to_end(
+    app, db_session, tmp_path, live_server,
+):
+    GATEWAY_ROOT = Path(__file__).resolve().parents[2] / 'gateway'
+    if str(GATEWAY_ROOT) not in sys.path:
+        sys.path.insert(0, str(GATEWAY_ROOT))
+    from guardian_gateway import Gateway, GatewayConfig
+    from guardian_supervisor.gateway import GatewayAdminClient
+    from src.workspaces.review import evaluate_review_request
+
+    family = make_family(db_session)
+    created = create_workspace(db_session, family['child'], name='Gateway Integration')
+    public_id = created['workspace']['public_id']
+    token = created['supervisor_token']
+    workspace_row = service.get_workspace(public_id)
+    review_result = evaluate_review_request(workspace_row, {
+        'request_id': 'gateway-net-1',
+        'action_type': 'project_network_grant',
+        'project_name': 'Weather',
+        'destinations': ['api.example.com'],
+        'protocols': ['https'],
+        'expires_in_minutes': 60,
+        'files': [{'path': 'main.py', 'content': 'print("hello")\n'}],
+    })
+    db_session.commit()
+    assert review_result['review']['status'] == 'allowed'
+    grant_id = review_result['grant']['id']
+
+    admin_token = 'gateway-admin-token-integration-0001'
+    gateway = Gateway(GatewayConfig(
+        gateway_token='gateway-proxy-token-integration-0001',
+        admin_token=admin_token,
+        workspace_id=public_id,
+    ))
+    gateway_server = gateway.create_admin_server('127.0.0.1', 0)
+    gateway_thread = threading.Thread(target=gateway_server.serve_forever, daemon=True)
+    gateway_thread.start()
+    try:
+        admin_url = f'http://127.0.0.1:{gateway_server.server_port}'
+        config = SupervisorConfig(
+            server_url=live_server,
+            workspace_public_id=public_id,
+            token=token,
+            state_dir=tmp_path / 'state',
+            workspaces_root=tmp_path / 'workspaces',
+            images_file=tmp_path / 'images.json',
+            poll_interval=0.2,
+            gateway_admin_url=admin_url,
+            gateway_admin_token=admin_token,
+        )
+        runtime = FakeRuntime()
+        supervisor = WorkspaceSupervisor(
+            config,
+            runtime=runtime,
+            images=ImageCatalogue({'starter@mvp-1': IMAGE}),
+        )
+        first = supervisor.tick()
+        assert first['state'] == 'running'
+        assert first['ack_revision'] == 1
+
+        admin = GatewayAdminClient(admin_url, admin_token)
+        policy = admin.get_policy()
+        assert policy['web_enabled'] is True
+        assert [grant['id'] for grant in policy['grants']] == [f'grant-{grant_id}']
+        grant = policy['grants'][0]
+        assert grant['project'] == 'Weather'
+        assert grant['destinations'] == [{'host': 'api.example.com', 'include_subdomains': False}]
+        assert grant['protocols'] == ['https']
+        assert grant['rpm'] == 30
+
+        gateway_audit = admin.get_audit()
+        assert gateway_audit['events']
+        assert any(event['event_type'] == 'policy_updated' for event in gateway_audit['events'])
+
+        workspace_id = workspace_row.id
+        db_session.remove()
+        forwarded = WorkspaceAuditEvent.query.filter_by(
+            workspace_id=workspace_id,
+            actor='gateway',
+        ).order_by(WorkspaceAuditEvent.sequence.asc()).all()
+        assert forwarded
+        assert any(
+            event.action.startswith('gateway.')
+            and (event.data_json or {}).get('gateway_event_type') == 'policy_updated'
+            for event in forwarded
+        )
+        assert all(event.origin == 'supervisor' for event in forwarded)
+    finally:
+        gateway_server.shutdown()
+        gateway_thread.join(timeout=5)
+        gateway_server.server_close()

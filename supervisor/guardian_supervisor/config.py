@@ -74,6 +74,34 @@ def _validate_token(value):
     return token
 
 
+def _validate_gateway_admin_url(value):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ''
+    if not isinstance(value, str):
+        raise ConfigError('Gateway admin URL must be text.')
+    value = value.strip().rstrip('/')
+    parsed = urlsplit(value)
+    if parsed.scheme != 'http' or not parsed.netloc or parsed.username or parsed.password:
+        raise ConfigError('Gateway admin URL must be a loopback http URL without credentials.')
+    hostname = (parsed.hostname or '').lower()
+    if hostname not in {'127.0.0.1', 'localhost', '::1'}:
+        raise ConfigError('Gateway admin URL must target loopback only.')
+    if parsed.path not in {'', '/'} or parsed.query or parsed.fragment:
+        raise ConfigError('Gateway admin URL must not contain a path, query or fragment.')
+    return value
+
+
+def _validate_gateway_admin_token(value):
+    if value is None:
+        return ''
+    if not isinstance(value, str):
+        raise ConfigError('Gateway admin token must be text.')
+    value = value.strip()
+    if len(value) > 512 or any(ord(ch) < 33 or ord(ch) > 126 for ch in value):
+        raise ConfigError('Gateway admin token must be printable ASCII without whitespace.')
+    return value
+
+
 @dataclass(frozen=True)
 class SupervisorConfig:
     server_url: str
@@ -87,6 +115,8 @@ class SupervisorConfig:
     poll_interval: float = DEFAULT_POLL_INTERVAL
     supervisor_id: str = ''
     log_level: str = 'INFO'
+    gateway_admin_url: str = ''
+    gateway_admin_token: str = ''
 
     def __post_init__(self):
         if not isinstance(self.workspace_public_id, str) or not PUBLIC_ID_PATTERN.match(self.workspace_public_id):
@@ -124,10 +154,20 @@ class SupervisorConfig:
         if level not in {'DEBUG', 'INFO', 'WARNING', 'ERROR'}:
             raise ConfigError('log_level must be DEBUG, INFO, WARNING or ERROR.')
         object.__setattr__(self, 'log_level', level)
+        gateway_url = _validate_gateway_admin_url(self.gateway_admin_url)
+        gateway_token = _validate_gateway_admin_token(self.gateway_admin_token)
+        if gateway_url and not gateway_token:
+            raise ConfigError('A gateway admin token is required when the gateway admin URL is configured.')
+        if not gateway_url and gateway_token:
+            raise ConfigError('A gateway admin URL is required when a gateway admin token is configured.')
+        object.__setattr__(self, 'gateway_admin_url', gateway_url)
+        object.__setattr__(self, 'gateway_admin_token', gateway_token)
 
     @classmethod
     def from_values(cls, *, server_url=None, workspace_public_id=None, token=None, token_file=None,
-                    state_dir=None, workspaces_root=None, images_file=None, image_trusted_keys_file=None, env=None):
+                    state_dir=None, workspaces_root=None, images_file=None, image_trusted_keys_file=None,
+                    gateway_admin_url=None, gateway_admin_token=None, gateway_admin_token_file=None,
+                    env=None):
         env = os.environ if env is None else env
         server_url = server_url or env.get('GUARDIAN_SUPERVISOR_SERVER_URL')
         workspace_public_id = workspace_public_id or env.get('GUARDIAN_WORKSPACE_ID')
@@ -153,6 +193,13 @@ class SupervisorConfig:
         poll_interval = env.get('GUARDIAN_SUPERVISOR_POLL_INTERVAL', DEFAULT_POLL_INTERVAL)
         supervisor_id = env.get('GUARDIAN_SUPERVISOR_ID', '')
         log_level = env.get('GUARDIAN_SUPERVISOR_LOG_LEVEL', 'INFO')
+        gateway_admin_url = gateway_admin_url or env.get('GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_URL')
+        gateway_admin_token_file = gateway_admin_token_file or env.get('GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_TOKEN_FILE')
+        if gateway_admin_token is None:
+            if gateway_admin_token_file:
+                gateway_admin_token = read_token_file(gateway_admin_token_file)
+            else:
+                gateway_admin_token = env.get('GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_TOKEN', '')
         return cls(
             server_url=server_url or '',
             workspace_public_id=workspace_public_id or '',
@@ -165,4 +212,6 @@ class SupervisorConfig:
             poll_interval=poll_interval,
             supervisor_id=supervisor_id,
             log_level=log_level,
+            gateway_admin_url=gateway_admin_url or '',
+            gateway_admin_token=gateway_admin_token or '',
         )

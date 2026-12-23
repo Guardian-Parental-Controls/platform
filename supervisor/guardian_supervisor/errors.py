@@ -32,3 +32,16 @@ class ApiError(SupervisorError):
     def transient(self):
         """Whether retrying the same request may succeed later."""
         return self.status is None or self.status >= 500 or self.status == 429
+
+
+class GatewayError(SupervisorError):
+    """The local workspace gateway admin request failed."""
+
+    def __init__(self, message, *, status=None, code=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+    @property
+    def transient(self):
+        return self.status is None or self.status >= 500 or self.status == 429

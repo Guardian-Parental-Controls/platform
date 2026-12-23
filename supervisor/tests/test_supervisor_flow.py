@@ -150,7 +150,7 @@ def make_bootstrap(**overrides):
     return payload
 
 
-def make_supervisor(tmp_path, bootstrap=None, *, images=None, api=None, runtime=None, clock=None):
+def make_supervisor(tmp_path, bootstrap=None, *, images=None, api=None, runtime=None, gateway=None, clock=None):
     config = SupervisorConfig(
         server_url='http://127.0.0.1:5000',
         workspace_public_id=WS_ID,
@@ -170,6 +170,7 @@ def make_supervisor(tmp_path, bootstrap=None, *, images=None, api=None, runtime=
         runtime=runtime,
         paths=paths,
         images=images if images is not None else ImageCatalogue({'starter@mvp-1': IMAGE}),
+        gateway=gateway,
         clock=clock or FakeClock(),
     )
     store = supervisor.store
