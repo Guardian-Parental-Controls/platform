@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>My workspace · Guardian</title>
+    <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="masthead">
+        <div>
+            <p class="eyebrow">Guardian Workspaces</p>
+            <h1>My workspace</h1>
+            <p class="lede">Try things freely in here. When something is ready to leave the workspace, Guardian checks it first. Your notes add context; they do not change a decision.</p>
+        </div>
+        <button type="button" id="refresh" class="button quiet">Refresh</button>
+    </header>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <main id="main">
+        <section aria-labelledby="reviews-heading">
+            <div class="section-head">
+                <h2 id="reviews-heading">Outward actions</h2>
+                <span class="hint">Sharing, exporting, publishing and network requests</span>
+            </div>
+            <div id="reviews" class="stack" aria-busy="true">
+                <p class="muted">Loading…</p>
+            </div>
+        </section>
+
+        <section aria-labelledby="activity-heading">
+            <div class="section-head">
+                <h2 id="activity-heading">Recent activity</h2>
+                <span class="hint">The same append-only record a parent sees</span>
+            </div>
+            <div id="activity" aria-busy="true">
+                <p class="muted">Loading…</p>
+            </div>
+        </section>
+    </main>
+
+    <script src="/assets/app.js" defer></script>
+</body>
+</html>

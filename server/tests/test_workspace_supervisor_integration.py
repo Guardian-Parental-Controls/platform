@@ -138,3 +138,96 @@ def test_supervisor_real_http_launch_pause_and_signed_audit_chain(
         'workspace.launch', 'workspace.launch', 'workspace.pause', 'workspace.pause',
     ]
     assert [event.outcome for event in events] == ['requested', 'applied', 'requested', 'applied']
+
+
+def test_child_viewer_end_to_end_against_live_supervisor_api(
+    app, db_session, tmp_path, live_server,
+):
+    import http.client
+    import json
+
+    VIEWER_ROOT = Path(__file__).resolve().parents[2] / 'viewer'
+    if str(VIEWER_ROOT) not in sys.path:
+        sys.path.insert(0, str(VIEWER_ROOT))
+    from guardian_viewer.config import ViewerConfig
+    from guardian_viewer.server import ViewerServer
+    from src.models import WorkspaceReviewAnnotation
+    from src.workspaces.review import evaluate_review_request
+
+    family = make_family(db_session)
+    created = create_workspace(db_session, family['child'], name='Viewer Integration')
+    public_id = created['workspace']['public_id']
+    token = created['supervisor_token']
+    workspace_row = service.get_workspace(public_id)
+    review_result = evaluate_review_request(workspace_row, {
+        'request_id': 'viewer-review-1',
+        'action_type': 'share',
+        'project_name': 'Story',
+        'target': 'example.com',
+        'description': 'Please share my story',
+        'files': [{'path': 'story.txt', 'content': 'This is an explicit sex scene written for the story.'}],
+    })
+    db_session.commit()
+    assert review_result['review']['status'] == 'needs_parent_review'
+    review_id = review_result['review']['id']
+
+    token_path = tmp_path / 'supervisor-token'
+    token_path.write_text(token, encoding='utf-8')
+    token_path.chmod(0o600)
+    config = ViewerConfig.from_values(
+        supervisor_url=live_server,
+        workspace=public_id,
+        token_file=token_path,
+        port=0,
+    )
+    viewer = ViewerServer(config)
+    thread = threading.Thread(target=viewer.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+    thread.start()
+
+    def request(method, path, headers=None, body=None):
+        connection = http.client.HTTPConnection('127.0.0.1', viewer.port, timeout=5)
+        try:
+            connection.request(method, path, body=body, headers=headers or {})
+            response = connection.getresponse()
+            return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
+        finally:
+            connection.close()
+
+    try:
+        status, headers, _ = request('GET', f'/?viewer_token={viewer.session_token}')
+        assert status == 302
+        cookie = headers['set-cookie'].split(';', 1)[0]
+        status, _, body = request('GET', '/api/reviews', headers={'Cookie': cookie})
+        assert status == 200
+        payload = json.loads(body)
+        assert payload['reviews'][0]['id'] == review_id
+        assert payload['reviews'][0]['status'] == 'needs_parent_review'
+        assert payload['reviews'][0]['findings'][0]['evidence']['path'] == 'story.txt'
+        assert b'"context"' not in body and b'"snapshot_digest"' not in body
+
+        status, _, body = request(
+            'POST', f'/api/reviews/{review_id}/annotations',
+            headers={
+                'Cookie': cookie,
+                'Content-Type': 'application/json',
+                'X-Guardian-Viewer': '1',
+            },
+            body=json.dumps({'body': 'This is a lesson about writing dialogue'}).encode(),
+        )
+        assert status == 201
+        result = json.loads(body)
+        assert result['annotation']['author'] == 'child'
+        assert result['review']['status'] == 'needs_parent_review'
+
+        status, _, body = request('GET', '/api/audit?limit=30', headers={'Cookie': cookie})
+        assert status == 200
+        audit = json.loads(body)
+        assert any(event['event_type'] == 'annotation' for event in audit['events'])
+
+        db_session.remove()
+        stored = WorkspaceReviewAnnotation.query.filter_by(review_id=review_id).one()
+        assert stored.author == 'child'
+        assert stored.body == 'This is a lesson about writing dialogue'
+    finally:
+        viewer.shutdown()
+        thread.join(timeout=3)
