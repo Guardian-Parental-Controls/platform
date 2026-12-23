@@ -128,6 +128,11 @@ class ImageCatalogue:
             raise ConfigError('Image catalogue signature is invalid.')
         return cls(entries)
 
+    @property
+    def entries(self):
+        """A copy of the installed profile@version to image ID mapping."""
+        return dict(self._entries)
+
     def resolve(self, profile):
         if not isinstance(profile, dict):
             raise BoundaryError('The server did not supply a usable profile reference.')

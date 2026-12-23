@@ -68,6 +68,7 @@ def build_parser():
     parser.add_argument('--supervisor-id', help='Supervisor host identifier.')
     parser.add_argument('--log-level', help='DEBUG, INFO, WARNING or ERROR.')
     parser.add_argument('--once', action='store_true', help='Run one reconciliation cycle and exit.')
+    parser.add_argument('--preflight', action='store_true', help='Check host prerequisites, permissions, catalogue and gateway, print JSON and exit.')
     return parser
 
 
@@ -97,6 +98,11 @@ def main(argv=None):
     except ConfigError as exc:
         print(f'Configuration error: {exc}', file=sys.stderr)
         return 2
+    if args.preflight:
+        from .preflight import run_preflight
+        report = run_preflight(config)
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report['ready'] else 1
     logging.basicConfig(
         level=getattr(logging, config.log_level),
         format='%(asctime)s %(levelname)s %(name)s: %(message)s',

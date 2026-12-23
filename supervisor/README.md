@@ -130,6 +130,24 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m guardian_supervisor \
   --gateway-admin-token-file ~/.local/state/guardian-workspace-supervisor/gateway_admin_token \
   --once
 ```
+
+Check host prerequisites and configuration without starting a container or
+taking the process lock (`--preflight` prints JSON and exits non-zero if any
+check fails):
+
+```bash
+PYTHONPATH=supervisor ./server/.venv/bin/python -m guardian_supervisor \
+  --workspace ws_REPLACE_WITH_ID --server-url https://guardian.example \
+  --token-file ~/.local/state/guardian-workspace-supervisor/token \
+  --images-file ~/.local/state/guardian-workspace-supervisor/images.json \
+  --image-trusted-keys ~/.local/state/guardian-workspace-supervisor/image_trusted_keys.json \
+  --preflight
+```
+Preflight checks Linux, non-root execution, rootless Podman host info,
+cgroup v2, unprivileged user namespace settings, private directory ownership
+and modes, the signed image catalogue (at least one image) and, when
+configured, gateway admin reachability. Passing preflight is an installation
+check, not a security certification.
 `--gateway-admin-url` and `--gateway-admin-token-file` (or
 `GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_URL` and
 `GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_TOKEN_FILE`) are optional and accept only
