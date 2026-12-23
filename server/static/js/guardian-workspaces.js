@@ -296,6 +296,21 @@
      * Detail page
      * ------------------------------------------------------------------- */
 
+    function plainState(state) {
+        const labels = {
+            requested: ['pages.workspaces.state_requested', 'Waiting for setup'],
+            running: ['pages.workspaces.state_running', 'Running'],
+            ready: ['pages.workspaces.state_ready', 'Ready'],
+            paused: ['pages.workspaces.state_paused', 'Paused'],
+            stopped: ['pages.workspaces.state_stopped', 'Stopped'],
+            failed: ['pages.workspaces.state_failed', 'Needs attention'],
+            deleted: ['pages.workspaces.state_deleted', 'Deleted'],
+        };
+        if (!state) return '';
+        const entry = labels[state];
+        return entry ? tr(entry[0], entry[1]) : humanize(state);
+    }
+
     function bootDetail(dataEl) {
         if (dataEl.dataset.wsBooted === '1') return;
         dataEl.dataset.wsBooted = '1';
@@ -325,7 +340,7 @@
         function renderHeader() {
             el('wd-title').textContent = ws.name;
             const stateEl = el('wd-state');
-            stateEl.textContent = ws.state;
+            stateEl.textContent = plainState(ws.state);
             stateEl.className = 'badge text-bg-' + toneFor(ws.state) + ' align-middle ms-2';
         }
 
@@ -334,7 +349,7 @@
         function renderOverview() {
             const profile = ws.profile || {};
             const supervisor = ws.supervisor || {};
-            const actions = ['launch', 'pause', 'stop', 'reset_tools', 'reset_clean', 'delete'];
+            const body = el('wd-overview-body');
             const labels = {
                 launch: tr('pages.workspaces.action_launch', 'Launch'),
                 pause: tr('pages.workspaces.action_pause', 'Pause'),
@@ -343,8 +358,13 @@
                 reset_clean: tr('pages.workspaces.action_reset_clean', 'Reset clean'),
                 delete: tr('pages.workspaces.action_delete', 'Delete workspace'),
             };
-            const actionButtons = actions.map((action) => {
-                const cls = action === 'delete' ? 'btn-outline-danger' : (action === 'launch' ? 'btn-outline-success' : 'btn-outline-secondary');
+            const primaryAction = ws.desired_state === 'running' ? 'pause' : 'launch';
+            const primaryLabel = primaryAction === 'pause'
+                ? tr('pages.workspaces.pause_workspace', 'Pause workspace')
+                : tr('pages.workspaces.resume_workspace', 'Resume workspace');
+            const primaryClass = primaryAction === 'pause' ? 'btn-outline-secondary' : 'btn-outline-success';
+            const moreActions = ['stop', 'reset_tools', 'reset_clean', 'delete'].map((action) => {
+                const cls = action === 'delete' ? 'btn-outline-danger' : 'btn-outline-secondary';
                 return '<button type="button" class="btn btn-sm ' + cls + '" data-ws-lifecycle="' + esc(action) + '">' + esc(labels[action]) + '</button>';
             }).join('');
             const isolation = Array.isArray(profile.isolation_summary)
@@ -352,30 +372,34 @@
                 : '';
             const resources = supervisor.resources
                 ? '<details class="mt-1"><summary class="small">' + esc(tr('pages.workspaces.supervisor_resources', 'Reported resources')) + '</summary><pre class="ws-pre mt-1">' + esc(JSON.stringify(supervisor.resources, null, 2)) + '</pre></details>'
-                : '<span class="text-secondary">—</span>';
-            const body = el('wd-overview-body');
+                : '';
+            const stateMessage = ws.state_detail || tr('pages.workspaces.state_default_detail', 'The workspace supervisor will apply changes when it next polls.');
             body.innerHTML =
-                '<div class="row g-4">' +
-                '<div class="col-lg-7">' +
-                '<div class="ws-kv-grid">' +
+                '<div class="d-flex flex-wrap align-items-start justify-content-between gap-3">' +
+                '<div>' +
+                '<div class="d-flex align-items-center gap-2 mb-1"><span class="h5 mb-0">' + esc(plainState(ws.state)) + '</span></div>' +
+                '<p class="mb-1">' + esc(stateMessage) + '</p>' +
+                '<div class="small text-secondary">' + esc(tr('pages.workspaces.supervisor_last_seen', 'Last seen: {when}', { when: formatDate(supervisor.last_seen_at) })) + '</div>' +
+                '</div>' +
+                '<div class="d-flex gap-2 flex-wrap">' +
+                '<button type="button" class="btn btn-sm ' + primaryClass + '" data-ws-lifecycle="' + primaryAction + '">' + esc(primaryLabel) + '</button>' +
+                '</div>' +
+                '</div>' +
+                '<div class="alert alert-secondary small mt-3 mb-0"><i class="fas fa-circle-info me-1"></i>' + esc(tr('pages.workspaces.control_plane_note', 'The control plane records desired state and policy. Changes take effect when a local supervisor polls this record and reports back. This MVP does not launch containers itself.')) + '</div>' +
+                '<details class="mt-3">' +
+                '<summary class="small text-secondary">' + esc(tr('pages.workspaces.technical_details', 'Technical details')) + '</summary>' +
+                '<div class="ws-kv-grid mt-3">' +
                 '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.observed_state', 'Observed state')) + '</div><div>' + badge(ws.state, toneFor(ws.state)) + (ws.state_detail ? ' <span class="small text-secondary">' + esc(ws.state_detail) + '</span>' : '') + '</div></div>' +
                 '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.desired_state_label', 'Desired state')) + '</div><div>' + esc(ws.desired_state) + ' · ' + esc(tr('pages.workspaces.revision', 'revision {revision}', { revision: ws.desired_revision })) + '</div></div>' +
                 '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.pending_action', 'Pending action')) + '</div><div>' + (ws.pending_action ? esc(ws.pending_action) : '—') + '</div></div>' +
                 '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.created_at', 'Created')) + '</div><div>' + esc(formatDate(ws.created_at)) + '</div></div>' +
                 '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.profile_label', 'Profile')) + '</div><div>' + esc(profile.label || ws.profile_key) + ' <span class="small text-secondary">(' + esc(ws.profile_version || '') + ')</span></div></div>' +
-                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.supervisor_label', 'Supervisor')) + '</div><div class="small">' + esc(tr('pages.workspaces.supervisor_last_seen', 'Last seen: {when}', { when: formatDate(supervisor.last_seen_at) })) + '<br>' + esc(tr('pages.workspaces.supervisor_key', 'Signing key: {status}', { status: supervisor.has_signing_key ? tr('pages.workspaces.registered', 'registered') : tr('pages.workspaces.not_registered', 'not registered') })) + '<br>' + esc(tr('pages.workspaces.supervisor_ack', 'Revision acknowledged: {ack}', { ack: supervisor.revision_ack === null || supervisor.revision_ack === undefined ? '—' : supervisor.revision_ack })) + '</div>' + resources + '</div>' +
+                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.workspace_id', 'Workspace ID')) + '</div><div class="font-monospace small">' + esc(ws.public_id) + '</div></div>' +
+                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.supervisor_label', 'Supervisor')) + '</div><div class="small">' + esc(tr('pages.workspaces.supervisor_key', 'Signing key: {status}', { status: supervisor.has_signing_key ? tr('pages.workspaces.registered', 'registered') : tr('pages.workspaces.not_registered', 'not registered') })) + '<br>' + esc(tr('pages.workspaces.supervisor_ack', 'Revision acknowledged: {ack}', { ack: supervisor.revision_ack === null || supervisor.revision_ack === undefined ? '—' : supervisor.revision_ack })) + '</div>' + resources + '</div>' +
                 '</div>' +
-                '<div class="alert alert-secondary small mt-3 mb-0"><i class="fas fa-circle-info me-1"></i>' + esc(tr('pages.workspaces.control_plane_note', 'The control plane records desired state and policy. Changes take effect when a local supervisor polls this record and reports back. This MVP does not launch containers itself.')) + '</div>' +
-                '<div class="d-flex flex-wrap gap-2 mt-3">' + actionButtons + '</div>' +
-                '</div>' +
-                '<div class="col-lg-5">' +
-                '<div class="border rounded p-3 h-100 ws-profile-box">' +
-                '<h6 class="mb-1">' + esc(profile.label || ws.profile_key) + '</h6>' +
-                '<p class="small text-secondary mb-2">' + esc(profile.description || '') + '</p>' +
-                (isolation ? '<ul class="small ps-3 mb-2">' + isolation + '</ul>' : '') +
+                (isolation ? '<ul class="small ps-3 mt-2 mb-2">' + isolation + '</ul>' : '') +
                 '<div class="small text-secondary"><i class="fas fa-circle-info me-1"></i>' + esc(tr('pages.workspaces.profile_reference_note', 'Catalogue entries are profile references, not signed runnable images. Container isolation is not implemented in this MVP.')) + '</div>' +
-                '</div></div>' +
-                '</div>';
+                '</details>';
 
             body.querySelectorAll('[data-ws-lifecycle]').forEach((button) => {
                 button.addEventListener('click', () => handleLifecycle(button));
@@ -770,9 +794,38 @@
             );
         }
 
+        function renderAttention(data) {
+            const card = el('wd-attention-card');
+            const body = el('wd-attention-body');
+            if (!card || !body) return;
+            const pending = (data.reviews || []).filter((review) => review.status === 'needs_parent_review');
+            if (!pending.length) {
+                card.classList.add('d-none');
+                body.innerHTML = '';
+                return;
+            }
+            card.classList.remove('d-none');
+            body.innerHTML =
+                '<p class="small text-secondary mb-3">' + esc(tr('pages.workspaces.parent_decision_help', 'Nothing is shared, exported or published automatically while this item is paused. Decide whether this specific outward action may proceed.')) + '</p>' +
+                pending.map((review) =>
+                    '<div class="ws-attention-item">' +
+                    '<div class="fw-semibold mb-1">' + esc(review.action_label || review.action_type) + ' · ' + esc(review.project_name) + '</div>' +
+                    '<p class="mb-2">' + esc(review.summary) + '</p>' +
+                    (review.description ? '<p class="small text-secondary mb-2">' + esc(review.description) + '</p>' : '') +
+                    '<div class="d-flex gap-2 flex-wrap">' +
+                    '<button type="button" class="btn btn-sm btn-outline-success" data-ws-resolve="allow" data-review-id="' + review.id + '">' + esc(tr('pages.workspaces.allow_action', 'Allow this outward action')) + '</button>' +
+                    '<button type="button" class="btn btn-sm btn-outline-secondary" data-ws-resolve="keep_paused" data-review-id="' + review.id + '">' + esc(tr('pages.workspaces.keep_paused', 'Keep paused')) + '</button>' +
+                    '</div></div>'
+                ).join('<hr class="my-3">');
+            body.querySelectorAll('[data-ws-resolve]').forEach((button) => {
+                button.addEventListener('click', () => handleResolve(button));
+            });
+        }
+
         function renderReviews(data) {
             const body = el('wd-reviews-body');
             if (!body) return;
+            renderAttention(data);
             const reviews = data.reviews || [];
             if (!reviews.length) {
                 body.innerHTML = '<p class="small text-secondary mb-0">' + esc(tr('pages.workspaces.no_reviews', 'No outward actions have been submitted for review yet. Work inside the workspace is not graded or punished; only outward actions pass these gates.')) + '</p>';
@@ -997,14 +1050,16 @@
             }).join('');
             const batches = audit.batches || [];
             body.innerHTML =
-                '<div class="border rounded p-3 mb-3 bg-body-tertiary">' +
+                '<div class="border rounded p-3 bg-body-tertiary">' +
                 '<div class="small fw-semibold mb-2"><i class="fas fa-message me-1"></i>' + esc(tr('pages.workspaces.summary_heading', 'Deterministic activity summary')) + '</div>' +
                 '<p class="mb-2">' + esc(summary.summary || '') + '</p>' +
                 (lines ? '<ul class="small mb-2 ps-3">' + lines + '</ul>' : '') +
                 facts +
                 (guarantees ? '<ul class="small text-secondary mb-0 ps-3">' + guarantees + '</ul>' : '') +
                 '</div>' +
-                '<div class="row g-2 mb-3 small">' +
+                '<details class="mt-3">' +
+                '<summary class="small text-secondary">' + esc(tr('pages.workspaces.full_audit_record', 'Full audit record')) + '</summary>' +
+                '<div class="row g-2 mt-2 mb-3 small">' +
                 '<div class="col-md-4"><div class="border rounded p-2 h-100"><div class="text-secondary">' + esc(tr('pages.workspaces.last_sequence', 'Last supervisor sequence')) + '</div><div class="font-monospace">' + esc(audit.last_sequence) + '</div></div></div>' +
                 '<div class="col-md-4"><div class="border rounded p-2 h-100"><div class="text-secondary">' + esc(tr('pages.workspaces.last_batch_hash', 'Last signed batch hash')) + '</div><div class="font-monospace text-break">' + esc(audit.last_batch_hash || '—') + '</div></div></div>' +
                 '<div class="col-md-4"><div class="border rounded p-2 h-100"><div class="text-secondary">' + esc(tr('pages.workspaces.signed_batches', 'Signed batches received')) + '</div><div>' + esc(batches.length) + ' · ' + (audit.append_only ? badge(tr('pages.workspaces.append_only', 'append-only'), 'success') : '') + '</div></div></div>' +
@@ -1015,7 +1070,8 @@
                 '</div>' +
                 (events.length
                     ? '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>' + esc(tr('pages.workspaces.col_time', 'Time')) + '</th><th>' + esc(tr('pages.workspaces.col_origin', 'Origin')) + '</th><th>' + esc(tr('pages.workspaces.col_type', 'Type')) + '</th><th>' + esc(tr('pages.workspaces.col_actor_action', 'Actor / action')) + '</th><th>' + esc(tr('pages.workspaces.col_outcome', 'Outcome')) + '</th><th>' + esc(tr('pages.workspaces.col_sequence', 'Sequence / event')) + '</th><th>' + esc(tr('pages.workspaces.col_rule', 'Rule / target')) + '</th></tr></thead><tbody>' + eventRows + '</tbody></table></div>'
-                    : '<p class="small text-secondary mb-0">' + esc(tr('pages.workspaces.no_events', 'No audit events recorded yet.')) + '</p>');
+                    : '<p class="small text-secondary mb-0">' + esc(tr('pages.workspaces.no_events', 'No audit events recorded yet.')) + '</p>') +
+                '</details>';
         }
 
         async function loadAudit() {
@@ -1072,6 +1128,24 @@
                 await refreshAll();
                 refreshButton.disabled = false;
             });
+        }
+
+        let advancedVisible = false;
+        const toggleAdvanced = el('wd-toggle-advanced');
+        function setAdvancedVisible(visible) {
+            advancedVisible = Boolean(visible);
+            document.querySelectorAll('[data-ws-advanced]').forEach((node) => {
+                node.classList.toggle('d-none', !advancedVisible);
+            });
+            if (toggleAdvanced) {
+                toggleAdvanced.setAttribute('aria-expanded', advancedVisible ? 'true' : 'false');
+                toggleAdvanced.innerHTML = '<i class="fas fa-sliders me-1"></i> ' + esc(advancedVisible
+                    ? tr('pages.workspaces.hide_advanced', 'Hide advanced controls')
+                    : tr('pages.workspaces.show_advanced', 'Show advanced controls'));
+            }
+        }
+        if (toggleAdvanced) {
+            toggleAdvanced.addEventListener('click', () => setAdvancedVisible(!advancedVisible));
         }
 
         const modeGroup = el('wd-summary-mode-group');

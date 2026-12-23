@@ -349,12 +349,14 @@ reviews.
   presentation mode, optional policy note) and workspace cards. Creating shows
   the one-time supervisor token with a copy button and a link to the detail
   page.
-- `/workspaces/<workspace-id>` — lifecycle buttons, observed/desired state and
-  supervisor info; policy editor with preview/apply/history/rollback and a
-  read-only fixed boundary display; read-only package decisions and inventory;
-  review cards with evidence, child annotations, parent note and resolution
-  controls only for `needs_parent_review`; network grants with revoke;
-  deterministic summary with automatic/guided/technical switch and audit table.
+- `/workspaces/<workspace-id>` — defaults to a calm overview: plain-language
+  state, one primary pause/resume action, a “Needs your attention” card only
+  when a content review is waiting, and recent deterministic activity. Technical
+  metadata and the full audit record sit behind disclosures. **Show advanced
+  controls** reveals the policy editor with preview/apply/history/rollback and
+  fixed boundary display, read-only package decisions and inventory, review
+  cards with evidence and child annotations, network grants with revoke, the
+  automatic/guided/technical summary switch and full audit log.
 - The detail page embeds initial workspace JSON server-side (`#workspace-initial-data`).
   The list fetches `/api/workspaces` client-side. Both pages require a logged-in
   parent; inaccessible workspaces return 403 and unknown ids return 404.

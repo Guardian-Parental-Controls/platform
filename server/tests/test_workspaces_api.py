@@ -740,12 +740,19 @@ class TestWorkspaceUi:
         assert 'wd-policy-body' in html
         assert 'wd-reviews-body' in html
         assert 'wd-audit-body' in html
+        assert 'id="wd-attention-card"' in html
+        assert 'id="wd-toggle-advanced"' in html
+        assert 'Show advanced controls' in html
+        assert 'class="col-12 d-none" data-ws-advanced' in html
+        assert 'id="wd-summary-mode-group"' in html and 'd-none' in html
 
         fragment = client.get(f'/ui/fragment/workspaces/{public_id}')
         assert fragment.status_code == 200
         fragment_html = fragment.get_data(as_text=True)
         assert 'workspace-initial-data' in fragment_html
         assert public_id in fragment_html
+        assert 'id="wd-attention-card"' in fragment_html
+        assert 'data-ws-advanced' in fragment_html
 
         api = client.get(f'/api/workspaces/{public_id}').get_json()
         assert api['policy']['settings']['presentation_mode'] == 'automatic'
@@ -775,7 +782,7 @@ class TestWorkspaceUi:
         assert 'Create a workspace' in html
         detail = client.get(f'/workspaces/{public_id}').get_data(as_text=True)
         assert '[missing:pages.workspaces' not in detail
-        assert 'Lifecycle and supervisor' in detail
+        assert 'Workspace status' in detail
         assert 'Fixed isolation boundary' not in detail  # rendered by JS from localized strings
 
     def test_static_assets_exist(self, client):

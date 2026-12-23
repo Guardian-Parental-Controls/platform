@@ -19,10 +19,13 @@
             <span id="wd-state" class="badge bg-secondary align-middle ms-2">{{ workspace.state }}</span>
         </h1>
         <p class="guardian-page-lead mb-0">
-            {{ workspace.managed_user.username }} · {{ workspace.profile.label }} · <span class="font-monospace small">{{ workspace.public_id }}</span>
+            {{ workspace.managed_user.username }} · {{ workspace.profile.label }}
         </p>
     </div>
     <div class="d-flex gap-2 flex-wrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-toggle-advanced" aria-expanded="false" aria-controls="wd-policy-card wd-packages-card wd-reviews-card wd-grants-card">
+            <i class="fas fa-sliders me-1"></i> {{ t('pages.workspaces.show_advanced') }}
+        </button>
         <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-refresh">
             <i class="fas fa-rotate me-1"></i> {{ t('pages.workspaces.refresh') }}
         </button>
@@ -43,7 +46,31 @@
         </div>
     </div>
 
+    <div class="col-12 d-none" id="wd-attention-card">
+        <div class="card shadow-sm border-warning" id="wd-attention-inner">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-bell text-warning me-1"></i> {{ t('pages.workspaces.needs_attention_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-attention-body"></div>
+        </div>
+    </div>
+
     <div class="col-12">
+        <div class="card shadow-sm" id="wd-audit-card">
+            <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <h5 class="mb-0"><i class="fas fa-clock-rotate-left me-1"></i> {{ t('pages.workspaces.recent_activity_heading') }}</h5>
+                <div class="btn-group btn-group-sm d-none" role="group" aria-label="{{ t('pages.workspaces.summary_mode_aria') }}" id="wd-summary-mode-group" data-ws-advanced>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="automatic">{{ t('pages.workspaces.mode_automatic') }}</button>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="guided">{{ t('pages.workspaces.mode_guided') }}</button>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="technical">{{ t('pages.workspaces.mode_technical') }}</button>
+                </div>
+            </div>
+            <div class="card-body" id="wd-audit-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 d-none" data-ws-advanced>
         <div class="card shadow-sm" id="wd-policy-card">
             <div class="card-header">
                 <h5 class="mb-0"><i class="fas fa-sliders me-1"></i> {{ t('pages.workspaces.policy_heading') }}</h5>
@@ -54,7 +81,7 @@
         </div>
     </div>
 
-    <div class="col-12">
+    <div class="col-12 d-none" data-ws-advanced>
         <div class="card shadow-sm" id="wd-packages-card">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h5 class="mb-0"><i class="fas fa-box-open me-1"></i> {{ t('pages.workspaces.packages_heading') }}</h5>
@@ -66,7 +93,7 @@
         </div>
     </div>
 
-    <div class="col-12">
+    <div class="col-12 d-none" data-ws-advanced>
         <div class="card shadow-sm" id="wd-reviews-card">
             <div class="card-header">
                 <h5 class="mb-0"><i class="fas fa-magnifying-glass-chart me-1"></i> {{ t('pages.workspaces.reviews_heading') }}</h5>
@@ -77,28 +104,12 @@
         </div>
     </div>
 
-    <div class="col-12">
+    <div class="col-12 d-none" data-ws-advanced>
         <div class="card shadow-sm" id="wd-grants-card">
             <div class="card-header">
                 <h5 class="mb-0"><i class="fas fa-network-wired me-1"></i> {{ t('pages.workspaces.grants_heading') }}</h5>
             </div>
             <div class="card-body" id="wd-grants-body">
-                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-12">
-        <div class="card shadow-sm" id="wd-audit-card">
-            <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
-                <h5 class="mb-0"><i class="fas fa-clipboard-list me-1"></i> {{ t('pages.workspaces.audit_heading') }}</h5>
-                <div class="btn-group btn-group-sm" role="group" aria-label="{{ t('pages.workspaces.summary_mode_aria') }}" id="wd-summary-mode-group">
-                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="automatic">{{ t('pages.workspaces.mode_automatic') }}</button>
-                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="guided">{{ t('pages.workspaces.mode_guided') }}</button>
-                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="technical">{{ t('pages.workspaces.mode_technical') }}</button>
-                </div>
-            </div>
-            <div class="card-body" id="wd-audit-body">
                 <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
             </div>
         </div>
