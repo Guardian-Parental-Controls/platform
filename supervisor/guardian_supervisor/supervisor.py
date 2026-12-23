@@ -24,6 +24,7 @@ from .security import (
     public_key_b64,
     utc_now,
 )
+from .snapshots import SnapshotStore
 from .storage import WorkspacePaths, quota_bytes
 
 # The local supervisor independently refuses to run if the control plane's
@@ -62,7 +63,7 @@ RESTART_BLOCK_DETAIL = 'auto_restart_block_detail'
 
 class WorkspaceSupervisor:
     def __init__(self, config, *, api=None, runtime=None, store=None, paths=None,
-                 images=None, clock=None, sleeper=None):
+                 images=None, snapshots=None, clock=None, sleeper=None):
         self.config = config
         self.log = logging.getLogger('guardian_supervisor')
         self.api = api or WorkspaceApiClient(
@@ -74,6 +75,7 @@ class WorkspaceSupervisor:
         self.images = images or ImageCatalogue.load(
             config.images_file, config.image_trusted_keys_file,
         )
+        self.snapshots = snapshots or SnapshotStore(config.state_dir)
         self._clock = clock or time.monotonic
         self._sleep = sleeper or time.sleep
         self._key = None
@@ -203,6 +205,43 @@ class WorkspaceSupervisor:
             payload.update(extra)
         return payload
 
+    # -------------------------------------------------------------- snapshots
+
+    def _snapshot_project(self, bootstrap, reason, *, required=False):
+        import json
+
+        try:
+            quota = quota_bytes(bootstrap.get('policy') or {})
+            layout = self.paths.layout(self.public_id)
+            info = self.snapshots.create(self.public_id, layout['project'], max_bytes=quota)
+        except Exception as exc:  # noqa: BLE001
+            detail = f'Project snapshot failed: {exc}'
+            try:
+                self._append_event(
+                    'snapshot', 'failed', detail=detail, bootstrap=bootstrap,
+                    data={'reason': reason, 'error_type': type(exc).__name__},
+                )
+            except SupervisorError:
+                self.log.exception('Could not audit failed project snapshot')
+            if required:
+                if isinstance(exc, SupervisorError):
+                    raise
+                raise RuntimeFailure(detail) from exc
+            self.log.warning('Snapshot failed for %s (%s): %s', self.public_id, reason, exc)
+            return None
+        self.store.set_meta('last_snapshot_json', json.dumps(info, sort_keys=True))
+        self._append_event(
+            'snapshot', 'applied', bootstrap=bootstrap,
+            data={
+                'reason': reason,
+                'snapshot_sha256': info['sha256'],
+                'snapshot_bytes': info['bytes'],
+                'source_bytes': info['source_bytes'],
+                'files': info['files'],
+            },
+        )
+        return info
+
     # -------------------------------------------------------------- actions
 
     def _run_action(self, action, bootstrap):
@@ -227,6 +266,8 @@ class WorkspaceSupervisor:
         if action == 'stop':
             if status in {'running', 'paused'}:
                 self.runtime.stop(self.public_id)
+            self._snapshot_project(bootstrap, 'stop')
+            if status in {'running', 'paused'}:
                 return 'stopped', 'Workspace stopped.'
             return 'stopped', 'Workspace is already stopped.'
         if action == 'reset_tools':
@@ -243,6 +284,7 @@ class WorkspaceSupervisor:
             if status is not None:
                 self.runtime.stop(self.public_id)
                 self.runtime.remove(self.public_id, missing_ok=True)
+            self._snapshot_project(bootstrap, 'pre_reset_clean', required=True)
             self.paths.reset_clean(self.public_id)
             if desired_state == 'running':
                 spec, _layout, _quota = self._spec_for(bootstrap)
@@ -335,6 +377,7 @@ class WorkspaceSupervisor:
             )
             setattr(exc, 'supervisor_audited', True)
             raise exc
+        self._snapshot_project(bootstrap, action)
         self._append_event(action, 'applied', detail=detail, bootstrap=bootstrap, data={'limit': action})
         self.store.set_meta(RESTART_BLOCK_REVISION, str(bootstrap.get('desired_revision') or 0))
         self.store.set_meta(RESTART_BLOCK_DETAIL, detail)
