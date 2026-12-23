@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guardian-transfer"
+version = "0.1.0"
+description = "Safe import/export mediation for Guardian Workspace projects"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+guardian-transfer = "guardian_transfer.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["guardian_transfer*"]

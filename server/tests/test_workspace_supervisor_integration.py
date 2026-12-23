@@ -231,3 +231,69 @@ def test_child_viewer_end_to_end_against_live_supervisor_api(
     finally:
         viewer.shutdown()
         thread.join(timeout=3)
+
+
+def test_transfer_mediary_gated_export_end_to_end(
+    app, db_session, tmp_path, live_server,
+):
+    import os
+
+    TRANSFER_ROOT = Path(__file__).resolve().parents[2] / 'transfer'
+    if str(TRANSFER_ROOT) not in sys.path:
+        sys.path.insert(0, str(TRANSFER_ROOT))
+    from guardian_transfer.gate import SupervisorReviewGate
+    from guardian_transfer.service import TransferConfig, TransferService
+    from src.workspaces.review import resolve_review
+
+    family = make_family(db_session)
+    created = create_workspace(db_session, family['child'], name='Transfer Integration')
+    public_id = created['workspace']['public_id']
+    token = created['supervisor_token']
+    roots = tmp_path / 'transfer'
+    project = roots / 'project'
+    inbox = roots / 'inbox'
+    outbox = roots / 'outbox'
+    state = roots / 'state'
+    project.mkdir(parents=True)
+    inbox.mkdir()
+    (project / 'notes.txt').write_text('Notes for my family\n', encoding='utf-8')
+    (project / 'story.txt').write_text('This is an explicit sex scene written for the story.', encoding='utf-8')
+    token_path = tmp_path / 'transfer-token'
+    token_path.write_text(token, encoding='utf-8')
+    os.chmod(token_path, 0o600)
+
+    config = TransferConfig.from_paths(
+        project_root=project, import_root=inbox, export_root=outbox, state_dir=state,
+    )
+    gate = SupervisorReviewGate(live_server, public_id, token)
+    service_transfer = TransferService(config, gate=gate)
+    try:
+        clean = service_transfer.export_files(
+            ['notes.txt'], request_id='transfer-clean-1', project_name='Notes', target='family-drive',
+        )
+        assert clean['allowed'] is True
+        assert clean['status'] == 'completed'
+        assert (outbox / clean['job_id'] / 'notes.txt').read_text() == 'Notes for my family\n'
+
+        blocked = service_transfer.export_files(
+            ['story.txt'], request_id='transfer-story-1', project_name='Story', target='family-drive',
+        )
+        assert blocked['allowed'] is False
+        assert blocked['status'] == 'needs_parent_review'
+        assert not (outbox / blocked['job_id']).exists()
+        assert len([p for p in outbox.iterdir() if p.is_dir()]) == 1
+        review_id = blocked['review']['id']
+
+        db_session.remove()
+        workspace_row = service.get_workspace(public_id)
+        resolve_review(workspace_row, review_id, decision='allow', note='Family story', actor='parent')
+        db_session.commit()
+
+        allowed_later = service_transfer.export_files(
+            ['story.txt'], request_id='transfer-story-1', project_name='Story', target='family-drive',
+        )
+        assert allowed_later['allowed'] is True
+        assert allowed_later['job_id'] == blocked['job_id']
+        assert (outbox / allowed_later['job_id'] / 'story.txt').read_text().startswith('This is an explicit')
+    finally:
+        service_transfer.close()
