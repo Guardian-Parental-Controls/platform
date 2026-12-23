@@ -229,6 +229,15 @@ class Storage:
                 ).fetchall()
         return [self._serialize_decision(row) for row in reversed(rows)]
 
+    def list_decisions_after(self, workspace_id: str, after_id: int = 0, limit: int = 100) -> list[dict]:
+        limit = max(1, min(int(limit), 1000))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM decisions WHERE workspace_id=? AND id>? ORDER BY id ASC LIMIT ?",
+                (workspace_id, int(after_id), limit),
+            ).fetchall()
+        return [self._serialize_decision(row) for row in rows]
+
     @staticmethod
     def _serialize_decision(row) -> dict:
         data = dict(row)

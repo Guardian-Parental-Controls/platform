@@ -297,3 +297,36 @@ def test_transfer_mediary_gated_export_end_to_end(
         assert (outbox / allowed_later['job_id'] / 'story.txt').read_text().startswith('This is an explicit')
     finally:
         service_transfer.close()
+
+
+def test_package_gate_report_bridge_reaches_control_plane(
+    app, db_session, tmp_path, live_server,
+):
+    GATE_ROOT = Path(__file__).resolve().parents[2] / 'package_gate'
+    if str(GATE_ROOT) not in sys.path:
+        sys.path.insert(0, str(GATE_ROOT))
+    from guardian_package_gate.reporting import SupervisorPackageReporter, decision_to_report
+    from src.models import WorkspacePackageDecision
+    from src.workspaces.packages import list_package_decisions
+
+    family = make_family(db_session)
+    created = create_workspace(db_session, family['child'], name='Gate Bridge Integration')
+    public_id = created['workspace']['public_id']
+    token = created['supervisor_token']
+    reporter = SupervisorPackageReporter(live_server, public_id, token)
+    report = decision_to_report({
+        'id': 12, 'ecosystem': 'pypi', 'name': 'lookalike', 'version': '1.0.0',
+        'source': 'https://pypi.org/simple/lookalike/', 'source_verified': True,
+        'artifact_digest': 'e' * 64, 'scan_status': 'completed', 'cached': False,
+        'is_rescan': False,
+        'findings': {'malicious': [{'id': 'MAL-12', 'summary': 'Known malicious package'}], 'vulnerabilities': []},
+    })
+    result = reporter.submit(report)
+    assert result['decision']['verdict'] == 'blocked'
+    assert result['decision']['reason_code'] == 'malicious_package'
+    db_session.remove()
+    workspace_row = service.get_workspace(public_id)
+    decisions = list_package_decisions(workspace_row)
+    assert decisions[0]['name'] == 'lookalike'
+    assert decisions[0]['verdict'] == 'blocked'
+    assert WorkspacePackageDecision.query.filter_by(workspace_id=workspace_row.id).count() == 1
