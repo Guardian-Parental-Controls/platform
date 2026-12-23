@@ -54,35 +54,75 @@ Default product choices used for the MVP:
 
 ## What this MVP is not
 
-The following remain outside this implementation and must not be claimed as
+The following remain outside the implemented scope and must not be claimed as
 delivered:
 
-- The control-plane MVP itself does not launch containers. A separate
-  **local supervisor core** now lives in `platform/supervisor/`: it runs a
-  pinned local image with rootless Podman, `--pull=never`, read-only rootfs,
-  dropped capabilities, `no-new-privileges`, resource limits and
-  `--network=none`. See `supervisor/README.md` for the remaining gaps: it still
-  shares the supervisor host UID across workspaces. Disk usage and session
-  limits are enforced on each polling cycle, not by a kernel quota or timer;
-  the local image catalogue is signature-verified, but registry blob provenance
-  remains a release pipeline gate.
-- No VM guest image or streaming viewer, GPU/USB research profile, Hyper-V,
-  WSL2 or Windows supervisor implementation.
-- No real package download proxy, quarantine store, scanner engine, SBOM
-  generator or vulnerability feed. The control plane consumes and decides on
-  structured reports submitted by a supervisor.
-- No gateway, web proxy, DNS filtering, package mirror or LAN isolation. The
-  current local supervisor runs containers with no network at all, which holds
-  the boundary closed until those services exist.
-- No browser viewer for the child, no real workspace file sync/import path.
-- No AI summaries, no model provider configuration and no automatic
-  punishment, deletion or accusation logic.
-- No supervisor token rotation endpoint yet; creating a new workspace issues a
-  new one-time token.
-- The child's in-workspace viewer is not built here. The supervisor-facing
-  annotation and audit endpoints are the intended bridge for that viewer; a
-  child sees the same append-only record and can add notes that are stored as
-  annotations.
+- **No dedicated-UID isolation or kernel/VM separation.** The local supervisor
+  (`platform/supervisor/`) runs a pinned local image with rootless Podman,
+  `--pull=never`, read-only rootfs, dropped capabilities, `no-new-privileges`,
+  resource limits and `--network=none`. Workspaces still share the supervisor
+  host UID. Disk usage and session limits are enforced on each polling cycle,
+  not by a kernel quota or timer.
+- **No OS-level network redirection.** The workspace gateway, package gate,
+  review runner, image pipeline, transfer mediary and child viewer exist as
+  separate local components, but containers still run with `--network=none`.
+  Host firewall/network namespace/DNS wiring from a workspace to the gateway is
+  not implemented. Gateway policy sync and audit forwarding are wired into the
+  supervisor for configured loopback gateways.
+- **No real VM/KVM, Hyper-V or WSL2 runtime.** `security-lab` remains an image
+  profile reference requiring a VM runtime; the container supervisor rejects
+  it. The review runner and image builder use disposable rootless containers,
+  not VM isolation. No desktop guest image, GPU/USB research profile or
+  Windows supervisor implementation is provided.
+- **No production package feeds or scanners.** The package gate has pluggable
+  scanner/feed seams with fail-closed defaults and only a deterministic local
+  feed fixture; there is no bundled malware/vulnerability feed, TUF metadata,
+  apt repository proxy, real OS package scanner, or registry blob provenance
+  pipeline. Direct registry egress is blocked by policy/gateway routing, not by
+  host firewall enforcement.
+- **No shipped signed images or installed-image fetch.** The image pipeline
+  validates strict recipes, builds pinned local tags with fixed rootless Podman
+  flags, emits deterministic declared-input SBOMs and signs a catalogue
+  compatible with the supervisor. It does not download/build real guest
+  desktop binaries, and `--pull=never` means operators must pre-load images.
+- **No bundled AI provider or automatic punishment.** Deterministic summaries
+  are default; an optional grounded AI provider seam is validated and falls
+  back to deterministic text on any error or unsupported claim. Review runner
+  contextual notes are templates/validated providers and advisory only.
+- **Supervisor token rotation is API-only.** Creating a workspace issues a
+  one-time token; `POST /api/workspaces/<ref>/supervisor-token/rotate` issues a
+  new one and invalidates the old token, but the parent UI has no rotation
+  control yet.
+- **No remote desktop/display transport.** The child viewer is a local web
+  shell that reads a narrow supervisor projection and submits annotations; it
+  is not a browser/desktop streaming viewer.
+- **No scheduled snapshot policy, retention pruning worker, or automatic
+  backup/restore UI.** Snapshots are created on stop, limit stop and reset, and
+  used for crash recovery.
+
+## Additional local components
+
+The control-plane MVP is accompanied by separate local packages on the same
+`feat/guardian-workspaces` branch (each has its own README and test suite):
+
+| Package | What it does | Main honest limitation |
+| --- | --- | --- |
+| `platform/supervisor` | Reconciles workspace desired state through a fixed rootless Podman adapter; signed image catalogue; disk/session limit stops; symlink-safe snapshots and crash recovery; SQLite audit queue with Ed25519 chained batches; offline cached policy; loopback gateway policy sync and audit forwarding; `--preflight` readiness checks | Shared host UID; container has `--network=none`; no embedded package/review queue |
+| `platform/images` | Strict declarative recipe validation, fixed `podman build` flags, deterministic declared-input SBOMs, Ed25519 signed image catalogue compatible with the supervisor, CLI | No real OCI guest images or layer provenance; fake-runner tests |
+| `platform/gateway` | Separate web/package/project forward-proxy lanes, destination validation/resolution, private/metadata blocking, opaque CONNECT without TLS interception, grant expiry/rate limits, loopback admin API, append-only SQLite audit | No OS-level redirection, DNS listener, UDP/IPv6 or package scanning |
+| `platform/package_gate` | Pull-through PyPI PEP 503 and npm metadata/tarball gate, HMAC rewrite URLs, quarantine/cache integrity, scanner/feed seams fail closed, malicious hard block without cache, vulnerable warnings with remediation and no substitution, rescans, SQLite inventory/SBOM/events, reporting bridge into control-plane package decisions | Development feeds/scanners only; no apt, TUF, direct URL/Git support, or production feeds |
+| `platform/review_runner` | Disposable project snapshots/manifests/diffs, one allow-listed `python3` command in a rootless container with `--network=none`, bounded output/timeout, deterministic observations and grounded template contextual notes/teaching matcher | Prototype, not VM/malware scanner; lexical indicators only; not wired into the supervisor daemon |
+| `platform/viewer` | Loopback child web shell: one-time token exchange to HttpOnly cookie, projected review/evidence/annotations/activity API, CSRF header check for notes; no admin/override routes | Local web shell, not desktop/browser streaming |
+| `platform/transfer` | Import/export mediary with safe path normalization and size caps, no-overwrite writes, pre-export `export_file` review gate, pending retry, binary fail-closed handling, SQLite events, CLI | Service/CLI only, no sync daemon/UI; transfer audit is not yet signed into batches |
+| Server `ai_summary.py` | Optional grounded AI summary provider seam with strict claim/evidence validation, prompt-version tag and deterministic fallback | Default provider is deterministic; no bundled model |
+| Server `policy.resolve_policy` | Layered household → child → workspace → project merge helper | Household/child layer persistence and admin UI are not implemented |
+
+The supervisor `network_runtime_label` reports `gateway-configured` when a
+loopback gateway admin is wired; this means policy sync and audit forwarding,
+not that workspace network traffic is routed through the gateway.
+`tests/test_workspace_supervisor_integration.py` runs the live Flask API with
+real supervisor, viewer, transfer mediary, package-gate reporting and gateway
+components over loopback HTTP.
 
 ## Architecture in the platform server
 
@@ -330,6 +370,7 @@ access; mutations require `can_manage_policies`. Cross-household access returns
 | POST | `/api/workspaces` | Create workspace; returns one-time `supervisor_token` |
 | GET | `/api/workspaces/<ref>` | Detail with policy, versions, summary, categories |
 | PATCH | `/api/workspaces/<ref>` | Rename |
+| POST | `/api/workspaces/<ref>/supervisor-token/rotate` | Issue a new one-time supervisor token and invalidate the old token |
 | POST | `/api/workspaces/<ref>/policy/preview` | Preview patch and plain-language effects |
 | PUT/POST | `/api/workspaces/<ref>/policy` | Apply policy version (`expected_version` optional) |
 | GET | `/api/workspaces/<ref>/policy/versions` | Version history |
@@ -484,14 +525,19 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q \
 
 ## Next steps toward real workspaces
 
-The local supervisor reconciliation loop, audit queue and rootless Podman
-adapter are now in `platform/supervisor/`. Next implementation increments are:
+The local components now cover lifecycle reconciliation, audit, signed
+catalogues, snapshots, transfer, viewer, package gate, gateway proxy, dynamic
+review runner and preflight checks. The remaining increments before real
+family deployment are:
 
-- per-workspace dedicated host identities and continuous disk/session limits;
-- gateway lanes (web, package mirror/gate, project grants) instead of
-  `--network=none`;
-- signed guest image resolution and a curated guest image with a child viewer;
-- connecting the package gate/review services and child annotations to the live
-  supervisor;
-- high-assurance Linux VM isolation and then Windows (Hyper-V or hardened
+- dedicated per-workspace host identities, kernel/cgroup quotas and enforced
+  session timers;
+- OS-level network namespace/firewall/DNS wiring from workspaces to the
+  gateway and per-workspace package client configuration (containers currently
+  stay on `--network=none`);
+- production scanner/feed integrations, TUF metadata and an apt/OS-package
+  path;
+- connecting the review runner and package gate into the supervisor's live
+  lifecycle and running a curated real desktop guest image;
+- high-assurance Linux VM/KVM isolation and then Windows (Hyper-V or hardened
   WSL2), as described in `/home/jordanh/.opencode/plan/guardian-workspaces-plan.md`.

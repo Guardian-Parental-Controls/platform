@@ -198,6 +198,45 @@ class TestParentWorkspaceApi:
         assert client.post(f'/api/workspaces/{public_id}/lifecycle', json={'action': 'pause'}).status_code == 403
         assert client.put(f'/api/workspaces/{public_id}/policy', json={'settings': {}}).status_code == 403
         assert client.post(f'/api/workspaces/{public_id}/policy/rollback', json={'target_version': 1}).status_code == 403
+        assert client.post(f'/api/workspaces/{public_id}/supervisor-token/rotate').status_code == 403
+
+    def test_supervisor_token_rotation_invalidates_old_token(self, client, family, db_session):
+        login_parent(client, family['parent'])
+        created = create_workspace(db_session, family['child'])
+        public_id = created['workspace']['public_id']
+        old_token = created['supervisor_token']
+        assert client.get(
+            f'/api/workspaces/supervisor/{public_id}/state',
+            headers=auth_headers(old_token),
+        ).status_code == 200
+
+        rotated = client.post(f'/api/workspaces/{public_id}/supervisor-token/rotate')
+        assert rotated.status_code == 200
+        data = rotated.get_json()
+        assert data['success'] is True
+        new_token = data['supervisor_token']
+        assert new_token.startswith('gws_sup_')
+        assert new_token != old_token
+        assert 'shown once' in data['notice']
+        assert 'supervisor_token' not in data['workspace']
+
+        assert client.get(
+            f'/api/workspaces/supervisor/{public_id}/state',
+            headers=auth_headers(old_token),
+        ).status_code == 401
+        assert client.get(
+            f'/api/workspaces/supervisor/{public_id}/state',
+            headers=auth_headers(new_token),
+        ).status_code == 200
+        db_session.expire_all()
+        row = Workspace.query.filter_by(public_id=public_id).first()
+        assert row.supervisor_token_hash != new_token
+        events = list_audit_events(row)
+        rotated_events = [event for event in events if event['event_type'] == 'supervisor_token_rotated']
+        assert len(rotated_events) == 1
+        assert rotated_events[0]['action'] == 'supervisor.token_rotate'
+        assert 'supervisor_token' not in rotated_events[0]['data']
+        assert new_token not in json.dumps(rotated_events[0])
 
     def test_lifecycle_endpoint_forwards_to_service(self, client, family, db_session):
         login_parent(client, family['parent'])

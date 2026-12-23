@@ -183,6 +183,20 @@ def update_workspace(workspace_ref):
     return jsonify({'success': True, 'workspace': service.serialize_workspace(workspace)})
 
 
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/supervisor-token/rotate', methods=['POST'])
+@parent_api
+def rotate_supervisor_token(workspace_ref):
+    workspace = _load(workspace_ref, manage=True)
+    result = service.rotate_supervisor_token(workspace, actor='parent')
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'workspace': result['workspace'],
+        'supervisor_token': result['supervisor_token'],
+        'notice': 'Store the new supervisor token now. It is shown once; the previous token no longer works.',
+    })
+
+
 @api_workspaces_bp.route('/api/workspaces/<workspace_ref>/policy/preview', methods=['POST'])
 @parent_api
 def preview_policy(workspace_ref):

@@ -314,6 +314,24 @@ def get_workspace_for_supervisor(ref):
     return workspace
 
 
+def rotate_supervisor_token(workspace, *, actor='parent'):
+    """Replace the workspace supervisor token, invalidating the previous one."""
+    token = generate_supervisor_token()
+    workspace.supervisor_token_hash = hash_supervisor_token(token)
+    append_platform_event(
+        workspace,
+        event_type='supervisor_token_rotated',
+        origin='guardian',
+        action='supervisor.token_rotate',
+        actor=actor,
+        target=workspace.public_id,
+        outcome='rotated',
+        policy_version=getattr(current_policy_version(workspace), 'version', None),
+        data={'previous_token_invalidated': True},
+    )
+    return {'workspace': serialize_workspace(workspace), 'supervisor_token': token}
+
+
 def authenticate_supervisor(ref, token):
     generic = 'Supervisor credentials are missing or invalid.'
     if not isinstance(token, str) or not token.strip():
