@@ -302,10 +302,27 @@
         });
     }
 
+    const EXECUTABLE_SCRIPT_TYPES = new Set([
+        '',
+        'text/javascript',
+        'application/javascript',
+        'application/ecmascript',
+        'text/ecmascript',
+    ]);
+
+    function isExecutableScript(script) {
+        const type = (script.getAttribute('type') || '').trim().toLowerCase();
+        // Data blocks such as application/json must stay in the DOM for page code to read.
+        return EXECUTABLE_SCRIPT_TYPES.has(type);
+    }
+
     async function executeScripts(container) {
         markExistingScripts(container);
         const scripts = Array.from(container.querySelectorAll('script'));
         for (const oldScript of scripts) {
+            if (!isExecutableScript(oldScript)) {
+                continue;
+            }
             if (oldScript.getAttribute('src')) {
                 await loadExternalScript(oldScript);
             } else {

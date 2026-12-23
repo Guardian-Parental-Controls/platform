@@ -44,6 +44,15 @@ def test_spa_fragment_requires_auth(client):
     assert response.status_code == 401
 
 
+def test_spa_router_preserves_non_executable_data_scripts():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / 'static' / 'js' / 'spa-router.js').read_text()
+    assert 'function isExecutableScript' in source
+    assert 'EXECUTABLE_SCRIPT_TYPES' in source
+    assert 'if (!isExecutableScript(oldScript))' in source
+
+
 def test_spa_fragment_returns_html_partial(auth_client):
     response = auth_client.get(
         '/ui/fragment/dashboard',
