@@ -452,22 +452,22 @@ DATABASE_URL=sqlite:////tmp/opencode/guardian_mig.db TESTING=True FLASK_APP=app.
 ```
 
 Automated workspace coverage includes policy boundary rejection, versioning and
-rollback, token hashing/authentication, lifecycle state transitions, all
-package verdicts and cache/rescan paths, all static review rules, content
+rollback, token hashing/authentication/rotation, lifecycle state transitions,
+all package verdicts and cache/rescan paths, all static review rules, content
 observation versus parent-review behavior, grant destination/protocol/expiry
 validation, audit batch signatures/chains/replay/tamper/gaps/clock skew,
-deterministic summaries, API authorization and tenant isolation, supervisor
-cross-workspace isolation, SPA page/fragment rendering, and simulator batch
-construction.
+deterministic summaries, grounded AI fallback, API authorization and tenant
+isolation, supervisor cross-workspace isolation, SPA page/fragment rendering,
+and simulator batch construction.
 
-Observed full-suite baseline in this environment (Python 3.15.3, split sibling
-repositories): `928` tests passed/failed in about 26 seconds after excluding one
-pre-existing hanging async test:
+Observed full-suite result in this environment (Python 3.15.3, split sibling
+repositories) after excluding one pre-existing hanging async test:
 
 ```bash
+cd platform/server
 TESTING=True ./.venv/bin/python -m pytest -q -n 4 --disable-warnings \
   -k 'not test_run_async_with_gevent_and_background_loop' tests/
-# 1 failed, 927 passed (25.52s)
+# 1 failed, 938 passed (19.89s)
 ```
 
 The one failure is the pre-existing
@@ -476,16 +476,23 @@ canonical catalog at `platform/i18n/en/server.yaml`; this checkout uses the
 sibling `translations` repository instead. The excluded
 `tests/test_asyncio_sync.py::test_run_async_with_gevent_and_background_loop`
 hangs in this environment. Neither is part of the workspace implementation.
-All workspace suites (`283` server tests) pass, along with the new
-`test_workspace_supervisor_integration.py` live integration test and the
-supervisor core tests in `platform/supervisor/tests` (`31` tests). Run them
-with:
+
+All 293 server workspace/API/integration tests pass. The separate local
+packages have 494 passing tests:
 
 ```bash
 cd platform
 PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q supervisor/tests
+PYTHONPATH=gateway ./server/.venv/bin/python -m pytest -q gateway/tests
+PYTHONPATH=package_gate ./server/.venv/bin/python -m pytest -q package_gate/tests
+PYTHONPATH=viewer ./server/.venv/bin/python -m pytest -q viewer/tests
+PYTHONPATH=transfer ./server/.venv/bin/python -m pytest -q transfer/tests
+PYTHONPATH=review_runner ./server/.venv/bin/python -m pytest -q review_runner/tests
+PYTHONPATH=images ./server/.venv/bin/python -m pytest -q images/tests
 PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q \
   server/tests/test_workspace_supervisor_integration.py
+# supervisor 54, gateway 177, package_gate 23, viewer 37, transfer 28,
+# review_runner 91, images 84; live integration file 5
 ```
 
 ## Manual test flow
