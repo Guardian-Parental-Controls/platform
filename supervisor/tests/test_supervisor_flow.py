@@ -409,3 +409,49 @@ def test_continuous_disk_quota_stops_running_workspace(tmp_path):
     result = supervisor.tick()
     assert result['state'] == 'stopped'
     assert [call[0] for call in runtime.calls].count('stop') == 1
+
+
+def test_crash_recovery_stops_container_and_requires_new_launch(tmp_path):
+    supervisor, api, runtime, _paths, store = make_supervisor(tmp_path)
+    assert supervisor.tick()['state'] == 'running'
+    api.bootstrap['pending_action'] = None
+    store.set_meta('service_active', '1')
+    assert supervisor.begin_service() is True
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert 'unexpected supervisor exit' in result['detail']
+    assert runtime.container == 'stopped'
+    assert ('stop',) in runtime.calls
+    assert store.get_meta('auto_restart_block_revision') == '1'
+    events = [event for batch in api.batches for event in batch['events']]
+    assert any(event['action'] == 'workspace.crash_recovery' for event in events)
+
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert [call[0] for call in runtime.calls].count('stop') == 1
+
+    api.bootstrap.update(desired_revision=2, pending_action='launch', desired_state='running')
+    result = supervisor.tick()
+    assert result['state'] == 'running'
+    assert result['ack_revision'] == 2
+
+
+def test_crash_recovery_restores_missing_project_from_latest_snapshot(tmp_path):
+    supervisor, api, runtime, paths, store = make_supervisor(tmp_path)
+    assert supervisor.tick()['state'] == 'running'
+    api.bootstrap['pending_action'] = None
+    layout = paths.layout(WS_ID)
+    (layout['project'] / 'main.py').write_text('print("saved")\n')
+    supervisor.snapshots.create(WS_ID, layout['project'], max_bytes=1024 * 1024)
+    import shutil
+    shutil.rmtree(layout['project'])
+    store.set_meta('service_active', '1')
+    assert supervisor.begin_service() is True
+    result = supervisor.tick()
+    assert result['state'] == 'stopped'
+    assert (layout['project'] / 'main.py').read_text() == 'print("saved")\n'
+    last_event = [
+        event for batch in api.batches for event in batch['events']
+        if event['action'] == 'workspace.crash_recovery'
+    ][-1]
+    assert last_event['data']['project_restored_from_snapshot'] is True

@@ -166,8 +166,11 @@ class PodmanRuntime:
 
     def stop(self, public_id):
         name = container_name(public_id)
-        if self.status(public_id) is None:
+        status = self.status(public_id)
+        if status is None:
             return
+        if status == 'paused':
+            self._invoke(['unpause', name], timeout=30)
         self._invoke(['stop', '--time', '10', name], timeout=30)
 
     def remove(self, public_id, *, missing_ok=False):

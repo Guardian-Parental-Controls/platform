@@ -25,6 +25,11 @@ It cannot send commands, environment variables, mounts or image URLs.
   `no-new-privileges`, PID/memory/CPU limits and `--network=none`.
 - Refuses to run as root, refuses `security-lab`/VM profiles and refuses to
   launch when no pinned local image is present.
+- Creates bounded, symlink-safe project snapshots on stop, limit expiry and
+  pre-reset; detects an unclean previous service exit on startup, stops any
+  running container, restores a missing project from the latest snapshot where
+  available, records a `workspace.crash_recovery` event and leaves the
+  workspace stopped until a parent requests a new launch.
 - Writes lifecycle intent/result events to a local SQLite queue, signs
   hash-chained batches with Ed25519 and submits them to the control plane. A
   failed upload leaves the queue intact and retries with the same deterministic
@@ -44,8 +49,9 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
   verification of the image blobs/registry provenance itself remains a build
   pipeline gate, not a supervisor responsibility.
 - Disk usage and session time are checked on each supervisor polling cycle,
-  not by a kernel quota or timer; snapshots and export foundations are not
-  implemented yet.
+  not by a kernel quota or timer. Snapshot capture/restore exists as a safe
+  local foundation, but scheduled snapshot policy and user-facing export are
+  not implemented yet.
 - Package reports and review requests are handled via the control-plane API /
   `scripts/workspace_simulator.py`, not yet by this daemon.
 - There is no child viewer yet.

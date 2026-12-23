@@ -59,6 +59,8 @@ HEARTBEAT_SECONDS = 60.0
 SESSION_STARTED_AT = 'session_started_at'
 RESTART_BLOCK_REVISION = 'auto_restart_block_revision'
 RESTART_BLOCK_DETAIL = 'auto_restart_block_detail'
+SERVICE_ACTIVE = 'service_active'
+CRASH_DETAIL = 'Workspace was recovered after an unexpected supervisor exit and left stopped. Use Launch to start it again.'
 
 
 class WorkspaceSupervisor:
@@ -87,6 +89,7 @@ class WorkspaceSupervisor:
         self._failure_detail = None
         self._last_report = None
         self._last_report_at = None
+        self._recovering = False
         self.public_id = config.workspace_public_id
 
     # ------------------------------------------------------------------ key
@@ -475,6 +478,45 @@ class WorkspaceSupervisor:
         self._last_report_at = now
         return True
 
+    # -------------------------------------------------------- crash recovery
+
+    def begin_service(self):
+        previous = self.store.get_meta(SERVICE_ACTIVE)
+        self._recovering = previous == '1'
+        self.store.set_meta(SERVICE_ACTIVE, '1')
+        return self._recovering
+
+    def end_service(self):
+        self.store.set_meta(SERVICE_ACTIVE, '0')
+
+    def _recover_after_crash(self, bootstrap):
+        status = self.runtime.status(self.public_id)
+        if status in {'running', 'paused'}:
+            self.runtime.stop(self.public_id)
+        restored = False
+        workspace_dir = self.paths.workspace_dir(self.public_id)
+        project_path = workspace_dir / 'project'
+        if project_path.is_symlink():
+            raise BoundaryError('Project directory must not be a symlink.')
+        if not project_path.exists():
+            latest = self.snapshots.latest(self.public_id)
+            if latest is not None:
+                self.snapshots.restore(self.public_id, workspace_dir, latest)
+                restored = True
+        self.paths.layout(self.public_id)
+        self._clear_session_start()
+        self.store.set_meta(RESTART_BLOCK_REVISION, str(bootstrap.get('desired_revision') or 0))
+        self.store.set_meta(RESTART_BLOCK_DETAIL, CRASH_DETAIL)
+        self._append_event(
+            'crash_recovery', 'applied', detail=CRASH_DETAIL, bootstrap=bootstrap,
+            data={
+                'previous_runtime_status': status,
+                'project_restored_from_snapshot': restored,
+            },
+        )
+        self._recovering = False
+        return CRASH_DETAIL
+
     # ------------------------------------------------------------------ tick
 
     def tick(self):
@@ -485,10 +527,17 @@ class WorkspaceSupervisor:
         revision = bootstrap.get('desired_revision')
         desired_state = bootstrap.get('desired_state')
         pending_action = bootstrap.get('pending_action')
+        recovery_detail = None
+        if self._recovering:
+            recovery_detail = self._recover_after_crash(bootstrap)
         failure_key = (revision, desired_state, pending_action)
         flushed = 0
         try:
-            if self._failure_key == failure_key:
+            if recovery_detail and pending_action != 'delete' and desired_state != 'deleted':
+                state = 'stopped'
+                detail = recovery_detail
+                ack_revision = revision if pending_action else None
+            elif self._failure_key == failure_key:
                 state, detail, ack_revision = 'error', self._failure_detail or 'Workspace action failed.', None
             elif pending_action:
                 if self._failure_key is not None:
@@ -551,22 +600,26 @@ class WorkspaceSupervisor:
     def run_forever(self, *, max_ticks=None, stop_event=None):
         ticks = 0
         consecutive_errors = 0
-        while (max_ticks is None or ticks < max_ticks) and not (stop_event and stop_event.is_set()):
-            ticks += 1
-            try:
-                result = self.tick()
-                consecutive_errors = 0
-                self.log.info(
-                    'Workspace %s observed=%s reported=%s flushed=%s',
-                    self.public_id, result['state'], result['reported'], result['flushed_events'],
-                )
-            except Exception as exc:  # noqa: BLE001 - long-running service boundary
-                consecutive_errors += 1
-                self.log.error('Supervisor cycle failed (%s): %s', type(exc).__name__, exc)
-            if max_ticks is not None and ticks >= max_ticks:
-                break
-            delay = min(self.config.poll_interval * (2 ** min(consecutive_errors, 5)), 60.0)
-            if stop_event:
-                stop_event.wait(delay)
-            else:
-                self._sleep(delay)
+        self.begin_service()
+        try:
+            while (max_ticks is None or ticks < max_ticks) and not (stop_event and stop_event.is_set()):
+                ticks += 1
+                try:
+                    result = self.tick()
+                    consecutive_errors = 0
+                    self.log.info(
+                        'Workspace %s observed=%s reported=%s flushed=%s',
+                        self.public_id, result['state'], result['reported'], result['flushed_events'],
+                    )
+                except Exception as exc:  # noqa: BLE001 - long-running service boundary
+                    consecutive_errors += 1
+                    self.log.error('Supervisor cycle failed (%s): %s', type(exc).__name__, exc)
+                if max_ticks is not None and ticks >= max_ticks:
+                    break
+                delay = min(self.config.poll_interval * (2 ** min(consecutive_errors, 5)), 60.0)
+                if stop_event:
+                    stop_event.wait(delay)
+                else:
+                    self._sleep(delay)
+        finally:
+            self.end_service()
