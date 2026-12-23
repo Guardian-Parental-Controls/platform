@@ -828,35 +828,7 @@ const form = document.getElementById('android-policy-form');
     if (config.screenshotSettings) {
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
         const historyAlert = document.getElementById('screen-history-alert');
-        const historyLoading = document.getElementById('screen-history-loading');
-        const historyEmpty = document.getElementById('screen-history-empty');
         const historySyncBadge = document.getElementById('screen-history-sync-badge');
-
-        // Timeline components (Linux Only)
-        const timelineContainer = document.getElementById('screen-history-timeline-container');
-        const previewImg = document.getElementById('timeline-preview-img');
-        const overlayTime = document.getElementById('timeline-overlay-time');
-        const overlayWindow = document.getElementById('timeline-overlay-window');
-        const overlayUser = document.getElementById('timeline-overlay-user');
-        const downloadLink = document.getElementById('timeline-download-link');
-        
-        const timeStart = document.getElementById('timeline-time-start');
-        const activeTimeLabel = document.getElementById('timeline-active-time');
-        const timeEnd = document.getElementById('timeline-time-end');
-        
-        const slider = document.getElementById('timeline-range-slider');
-        const ticksContainer = document.getElementById('timeline-ticks');
-        
-        const prevBtn = document.getElementById('timeline-prev-btn');
-        const playBtn = document.getElementById('timeline-play-btn');
-        const playLabel = document.getElementById('timeline-play-label');
-        const nextBtn = document.getElementById('timeline-next-btn');
-        const speedSelect = document.getElementById('timeline-speed-select');
-        const counterLabel = document.getElementById('timeline-counter-label');
-
-        let screenshotItems = [];
-        let currentIndex = 0;
-        let playInterval = null;
 
         function showHistoryAlert(message, isSuccess) {
             if (!historyAlert) return;
@@ -876,211 +848,13 @@ const form = document.getElementById('android-policy-form');
             }
         }
 
-        function renderActiveFrame() {
-            if (!screenshotItems.length || currentIndex < 0 || currentIndex >= screenshotItems.length) return;
-            const item = screenshotItems[currentIndex];
-            
-            if (previewImg) {
-                previewImg.src = `/api/screenshots/${item.id}`;
-            }
-            if (overlayTime) {
-                const capturedDate = new Date(item.captured_at);
-                overlayTime.innerHTML = `<i class="fas fa-clock me-1 text-warning"></i>${capturedDate.toLocaleTimeString()}`;
-                if (activeTimeLabel) {
-                    activeTimeLabel.textContent = capturedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                }
-            }
-            if (overlayWindow) {
-                overlayWindow.textContent = item.active_window_title || 'No active window';
-                overlayWindow.title = item.active_window_title || 'No active window';
-            }
-            if (overlayUser) {
-                overlayUser.textContent = item.linux_username || 'unknown';
-            }
-            if (downloadLink) {
-                downloadLink.href = `/api/screenshots/${item.id}`;
-            }
-            if (slider) {
-                slider.value = currentIndex;
-            }
-            if (counterLabel) {
-                counterLabel.textContent = `${currentIndex + 1} / ${screenshotItems.length}`;
-            }
-        }
-
-        async function loadHistoryScreenshots() {
-            if (historyLoading) historyLoading.style.display = 'block';
-            if (historyEmpty) historyEmpty.style.display = 'none';
-            if (timelineContainer) timelineContainer.classList.add('d-none');
-            stopAutoplay();
-
-            try {
-                const response = await fetch(`/api/devices/${encodeURIComponent(systemId)}/screenshots?page=1&per_page=100`);
-                const data = await response.json();
-                if (!response.ok || !data.success) {
-                    throw new Error(data.message || 'Failed to load screenshots');
-                }
-
-                // Reverse screenshots so they are rendered from oldest to newest (chronological order)
-                screenshotItems = (data.items || []).reverse();
-
-                if (!screenshotItems.length) {
-                    if (historyEmpty) historyEmpty.style.display = 'block';
-                    return;
-                }
-
-                if (timelineContainer) timelineContainer.classList.remove('d-none');
-
-                if (slider) {
-                    slider.min = 0;
-                    slider.max = screenshotItems.length - 1;
-                    slider.value = screenshotItems.length - 1;
-                }
-                currentIndex = screenshotItems.length - 1;
-
-                if (ticksContainer) {
-                    ticksContainer.innerHTML = '';
-                    const numTicks = 10;
-                    for (let i = 0; i < numTicks; i++) {
-                        const tick = document.createElement('div');
-                        tick.className = 'timeline-tick-line';
-                        ticksContainer.appendChild(tick);
-                    }
-                }
-
-                if (timeStart && screenshotItems[0]) {
-                    const firstTime = new Date(screenshotItems[0].captured_at);
-                    timeStart.textContent = firstTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                }
-                if (timeEnd && screenshotItems[screenshotItems.length - 1]) {
-                    const lastTime = new Date(screenshotItems[screenshotItems.length - 1].captured_at);
-                    timeEnd.textContent = lastTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                }
-
-                renderActiveFrame();
-
-            } catch (error) {
-                showHistoryAlert(error.message || 'Failed to load screenshots', false);
-            } finally {
-                if (historyLoading) historyLoading.style.display = 'none';
-            }
-        }
-
-        if (slider) {
-            slider.addEventListener('input', () => {
-                currentIndex = parseInt(slider.value, 10);
-                renderActiveFrame();
-            });
-        }
-
-        if (prevBtn) {
-            prevBtn.addEventListener('click', () => {
-                stopAutoplay();
-                if (currentIndex > 0) {
-                    currentIndex--;
-                    renderActiveFrame();
-                }
-            });
-        }
-
-        if (nextBtn) {
-            nextBtn.addEventListener('click', () => {
-                stopAutoplay();
-                if (currentIndex < screenshotItems.length - 1) {
-                    currentIndex++;
-                    renderActiveFrame();
-                }
-            });
-        }
-
-        if (playBtn) {
-            playBtn.addEventListener('click', () => {
-                if (playInterval) {
-                    stopAutoplay();
-                } else {
-                    startAutoplay();
-                }
-            });
-        }
-
-        function startAutoplay() {
-            if (screenshotItems.length <= 1) return;
-            
-            if (currentIndex >= screenshotItems.length - 1) {
-                currentIndex = 0;
-                renderActiveFrame();
-            }
-
-            const speed = speedSelect ? parseInt(speedSelect.value, 10) : 1000;
-            playInterval = setInterval(() => {
-                if (currentIndex < screenshotItems.length - 1) {
-                    currentIndex++;
-                    renderActiveFrame();
-                } else {
-                    stopAutoplay();
-                }
-            }, speed);
-
-            if (playBtn) {
-                playBtn.classList.remove('btn-warning');
-                playBtn.classList.add('btn-secondary');
-                if (playLabel) playLabel.textContent = 'Pause';
-                const playIcon = playBtn.querySelector('i');
-                if (playIcon) {
-                    playIcon.className = 'fas fa-pause me-1';
-                }
-            }
-        }
-
-        function stopAutoplay() {
-            if (playInterval) {
-                clearInterval(playInterval);
-                playInterval = null;
-            }
-            if (playBtn) {
-                playBtn.classList.remove('btn-secondary');
-                playBtn.classList.add('btn-warning');
-                if (playLabel) playLabel.textContent = 'Play';
-                const playIcon = playBtn.querySelector('i');
-                if (playIcon) {
-                    playIcon.className = 'fas fa-play me-1';
-                }
-            }
-        }
-
-        if (speedSelect) {
-            speedSelect.addEventListener('change', () => {
-                if (playInterval) {
-                    stopAutoplay();
-                    startAutoplay();
-                }
-            });
-        }
-
-        // Global hotkey controls
-        window.addEventListener('keydown', (event) => {
-            const activityTab = document.getElementById('activity-tab');
-            if (!activityTab || activityTab.classList.contains('d-none')) return;
-            
-            if (document.activeElement && (
-                document.activeElement.tagName === 'INPUT' || 
-                document.activeElement.tagName === 'TEXTAREA' || 
-                document.activeElement.tagName === 'SELECT'
-            )) {
-                return;
-            }
-
-            if (event.code === 'Space') {
-                event.preventDefault();
-                if (playBtn) playBtn.click();
-            } else if (event.code === 'ArrowLeft') {
-                event.preventDefault();
-                if (prevBtn) prevBtn.click();
-            } else if (event.code === 'ArrowRight') {
-                event.preventDefault();
-                if (nextBtn) nextBtn.click();
-            }
-        }, { signal });
+        const timeline = window.GuardianScreenshotTimeline
+            ? window.GuardianScreenshotTimeline.create({
+                systemId,
+                signal,
+                onAlert: showHistoryAlert,
+            })
+            : null;
 
         document.getElementById('screen-history-save-btn')?.addEventListener('click', async () => {
             const saveBtn = document.getElementById('screen-history-save-btn');
@@ -1136,7 +910,9 @@ const form = document.getElementById('android-policy-form');
                     throw new Error(data.message || 'Failed to request screenshot');
                 }
                 showHistoryAlert('Screenshot capture requested. Refreshing gallery shortly...', true);
-                setTimeout(() => loadHistoryScreenshots(), 3000);
+                setTimeout(() => {
+                    if (timeline) timeline.refresh();
+                }, 3000);
             } catch (error) {
                 showHistoryAlert(error.message || 'Failed to request screenshot', false);
             } finally {
@@ -1165,7 +941,7 @@ const form = document.getElementById('android-policy-form');
                     throw new Error(data.message || 'Failed to clear screenshots');
                 }
                 showHistoryAlert(`Deleted ${data.deleted || 0} screenshot(s).`, true);
-                await loadHistoryScreenshots();
+                if (timeline) await timeline.refresh();
             } catch (error) {
                 showHistoryAlert(error.message || 'Failed to clear screenshots', false);
             } finally {
@@ -1173,7 +949,7 @@ const form = document.getElementById('android-policy-form');
             }
         });
 
-        loadHistoryScreenshots();
+        if (timeline) timeline.load();
     }
 
     }
