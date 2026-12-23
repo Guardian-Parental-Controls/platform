@@ -1,0 +1,432 @@
+"""Local workspace supervisor reconciliation loop."""
+
+from __future__ import annotations
+
+import logging
+import time
+
+from .api import WorkspaceApiClient
+from .audit import LocalAuditStore
+from .errors import (  # noqa: F401  (ApiError used by callers/tests)
+    ApiError,
+    BoundaryError,
+    ConfigError,
+    RuntimeFailure,
+    SupervisorError,
+)
+from .images import ImageCatalogue
+from .runtime import PodmanRuntime, WorkspaceSpec
+from .security import (
+    key_id_for,
+    load_or_create_signing_key,
+    public_key_b64,
+    utc_now,
+)
+from .storage import WorkspacePaths, quota_bytes
+
+# The local supervisor independently refuses to run if the control plane's
+# declared boundary is weakened. This is deliberately a duplicate of the
+# server invariant map, not configuration.
+REQUIRED_BOUNDARY = {
+    'host_home_mounted': False,
+    'host_device_access': False,
+    'container_socket': False,
+    'lan_access': False,
+    'metadata_access': False,
+    'direct_registry_egress': False,
+    'package_gate_required': True,
+    'gpu_access': False,
+    'usb_access': False,
+    'privilege_escalation': False,
+    'raw_sockets': False,
+    'nested_virtualization': False,
+    'public_network_bypass': False,
+}
+DESIRED_STATES = ('running', 'paused', 'stopped', 'deleted')
+ACTION_LABELS = {
+    'launch': 'launch',
+    'pause': 'pause',
+    'stop': 'stop',
+    'reset_tools': 'reset tools',
+    'reset_clean': 'clean reset',
+    'delete': 'delete',
+}
+DETAIL_MAX = 255
+HEARTBEAT_SECONDS = 60.0
+
+
+class WorkspaceSupervisor:
+    def __init__(self, config, *, api=None, runtime=None, store=None, paths=None,
+                 images=None, clock=None, sleeper=None):
+        self.config = config
+        self.log = logging.getLogger('guardian_supervisor')
+        self.api = api or WorkspaceApiClient(
+            config.server_url, config.workspace_public_id, config.token,
+        )
+        self.runtime = runtime or PodmanRuntime(config.podman_path)
+        self.paths = paths or WorkspacePaths(config.workspaces_root)
+        self.store = store or LocalAuditStore(config.state_dir / 'supervisor.db')
+        self.images = images or ImageCatalogue.load(config.images_file)
+        self._clock = clock or time.monotonic
+        self._sleep = sleeper or time.sleep
+        self._key = None
+        self._key_id = None
+        self._public_key = None
+        self._key_registered = False
+        self._action_results = {}
+        self._failure_key = None
+        self._failure_detail = None
+        self._last_report = None
+        self._last_report_at = None
+        self.public_id = config.workspace_public_id
+
+    # ------------------------------------------------------------------ key
+
+    def ensure_signing_key(self):
+        if self._key is None:
+            key_path = self.config.state_dir / 'keys' / 'ed25519.pem'
+            self._key = load_or_create_signing_key(key_path)
+            self._key_id = key_id_for(self._key)
+            self._public_key = public_key_b64(self._key)
+        if not self._key_registered:
+            result = self.api.register_signing_key(self._key_id, self._public_key)
+            if (
+                not isinstance(result, dict)
+                or result.get('key_id') != self._key_id
+                or result.get('public_key') != self._public_key
+            ):
+                raise SupervisorError('The control plane acknowledged a different signing key.')
+            self._key_registered = True
+        return self._key
+
+    # -------------------------------------------------------------- boundary
+
+    def validate_bootstrap(self, bootstrap):
+        if not isinstance(bootstrap, dict):
+            raise BoundaryError('Control plane returned an invalid workspace state.')
+        boundary = bootstrap.get('boundary')
+        if not isinstance(boundary, dict):
+            raise BoundaryError('Control plane did not provide the fixed isolation boundary.')
+        for key, expected in REQUIRED_BOUNDARY.items():
+            if boundary.get(key) is not expected:
+                raise BoundaryError(
+                    f'The declared isolation boundary is not acceptable ({key} must be {str(expected).lower()}).',
+                )
+        policy = bootstrap.get('policy')
+        if not isinstance(policy, dict):
+            raise BoundaryError('Control plane did not provide workspace policy.')
+        revision = bootstrap.get('desired_revision')
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise BoundaryError('Control plane returned an invalid desired revision.')
+        workspace = bootstrap.get('workspace')
+        if not isinstance(workspace, dict) or workspace.get('public_id') != self.public_id:
+            raise BoundaryError('Control plane returned state for a different workspace.')
+
+    # --------------------------------------------------------------- events
+
+    def _append_event(self, action, outcome, *, detail='', bootstrap=None, data=None):
+        bootstrap = bootstrap or {}
+        payload = dict(data or {})
+        payload.update({
+            'desired_state': bootstrap.get('desired_state'),
+            'desired_revision': bootstrap.get('desired_revision'),
+            'profile_key': (bootstrap.get('profile') or {}).get('key'),
+            'profile_version': (bootstrap.get('profile') or {}).get('profile_version'),
+            'detail': (detail or '')[:1000],
+        })
+        return self.store.append_event(
+            event_type='lifecycle',
+            action=f'workspace.{action}',
+            actor='supervisor',
+            outcome=outcome,
+            target=self.public_id,
+            rule_id='rootless-podman',
+            policy_version=bootstrap.get('policy_version'),
+            data=payload,
+            occurred_at=utc_now(),
+        )
+
+    # ---------------------------------------------------------------- spec
+
+    def _spec_for(self, bootstrap):
+        profile = bootstrap.get('profile') or {}
+        image_id = self.images.resolve(profile)
+        policy = bootstrap.get('policy') or {}
+        quotas = policy.get('quotas') if isinstance(policy, dict) else None
+        if not isinstance(quotas, dict):
+            raise BoundaryError('Workspace policy is missing quota settings.')
+        disk_mb = quotas.get('disk_mb')
+        if isinstance(disk_mb, bool) or not isinstance(disk_mb, int) or not 512 <= disk_mb <= 51200:
+            raise BoundaryError('Workspace disk quota is outside the supported range.')
+        quota = quota_bytes(policy)
+        layout = self.paths.layout(self.public_id)
+        usage = self.paths.usage_bytes(self.public_id)
+        if usage > quota:
+            raise RuntimeFailure('Workspace storage quota is exceeded; increase the quota or reset the workspace.')
+        try:
+            spec = WorkspaceSpec(
+                public_id=self.public_id,
+                image_id=image_id,
+                project_dir=str(layout['project']),
+                env_dir=str(layout['env']),
+                cpu_cores=quotas.get('cpu_cores'),
+                memory_mb=quotas.get('memory_mb'),
+            )
+        except BoundaryError as exc:
+            raise BoundaryError(str(exc)) from exc
+        return spec, layout, quota
+
+    def _resources(self, bootstrap, extra=None):
+        policy = bootstrap.get('policy') or {}
+        quotas = policy.get('quotas') if isinstance(policy, dict) else {}
+        try:
+            usage = self.paths.usage_bytes(self.public_id) if self.paths.workspace_exists(self.public_id) else 0
+        except Exception:
+            usage = None
+        payload = {
+            'runtime': 'rootless-podman',
+            'runtime_mode': 'rootless',
+            'network': 'none',
+            'profile_key': (bootstrap.get('profile') or {}).get('key'),
+            'policy_version': bootstrap.get('policy_version'),
+            'disk_used_bytes': usage,
+            'disk_quota_mb': quotas.get('disk_mb') if isinstance(quotas, dict) else None,
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
+    # -------------------------------------------------------------- actions
+
+    def _run_action(self, action, bootstrap):
+        desired_state = bootstrap.get('desired_state')
+        status = self.runtime.status(self.public_id)
+        if action == 'launch':
+            if status == 'running':
+                return 'running', 'Workspace is already running.'
+            if status == 'paused':
+                self.runtime.unpause(self.public_id)
+                return 'running', 'Workspace resumed.'
+            spec, _layout, _quota = self._spec_for(bootstrap)
+            self.runtime.launch(spec)
+            return 'running', 'Workspace started.'
+        if action == 'pause':
+            if status == 'paused':
+                return 'paused', 'Workspace is already paused.'
+            if status in {'running'}:
+                self.runtime.pause(self.public_id)
+                return 'paused', 'Workspace paused.'
+            return 'stopped', 'Workspace is stopped; there is no running process to pause.'
+        if action == 'stop':
+            if status in {'running', 'paused'}:
+                self.runtime.stop(self.public_id)
+                return 'stopped', 'Workspace stopped.'
+            return 'stopped', 'Workspace is already stopped.'
+        if action == 'reset_tools':
+            if status is not None:
+                self.runtime.stop(self.public_id)
+                self.runtime.remove(self.public_id, missing_ok=True)
+            self.paths.reset_tools(self.public_id)
+            if desired_state == 'running':
+                spec, _layout, _quota = self._spec_for(bootstrap)
+                self.runtime.launch(spec)
+                return 'running', 'Workspace tools reset and the workspace restarted.'
+            return 'stopped', 'Workspace tools were reset.'
+        if action == 'reset_clean':
+            if status is not None:
+                self.runtime.stop(self.public_id)
+                self.runtime.remove(self.public_id, missing_ok=True)
+            self.paths.reset_clean(self.public_id)
+            if desired_state == 'running':
+                spec, _layout, _quota = self._spec_for(bootstrap)
+                self.runtime.launch(spec)
+                return 'running', 'Workspace reset clean and restarted.'
+            return 'stopped', 'Workspace was reset clean.'
+        if action == 'delete':
+            if status is not None:
+                self.runtime.remove(self.public_id, missing_ok=True)
+            self.paths.delete_workspace(self.public_id)
+            return 'deleted', 'Workspace resources were removed.'
+        raise BoundaryError('The control plane requested an unsupported workspace action.')
+
+    def _execute_action(self, action, bootstrap, *, ack_revision):
+        if action not in ACTION_LABELS:
+            raise BoundaryError('The control plane requested an unsupported workspace action.')
+        bootstrap_revision = bootstrap.get('desired_revision')
+        self._append_event(
+            action, 'requested', bootstrap=bootstrap,
+            data={'requested_action': action, 'ack_revision': ack_revision},
+        )
+        try:
+            observed, detail = self._run_action(action, bootstrap)
+        except Exception as exc:  # noqa: BLE001 - turn local failures into reported state
+            if not isinstance(exc, SupervisorError):
+                wrapped = RuntimeFailure(str(exc) or 'Workspace action failed.')
+                wrapped.__cause__ = exc
+                exc = wrapped
+            detail = str(exc) or 'Workspace action failed.'
+            self._append_event(
+                action, 'failed', detail=detail, bootstrap=bootstrap,
+                data={'requested_action': action, 'error_type': type(exc).__name__},
+            )
+            setattr(exc, 'supervisor_audited', True)
+            raise exc
+        self._append_event(
+            action, 'applied', detail=detail, bootstrap=bootstrap,
+            data={'requested_action': action, 'observed_state': observed},
+        )
+        result = {
+            'state': observed,
+            'detail': detail,
+            'ack_revision': ack_revision,
+            'failure_key': None,
+        }
+        if ack_revision is not None:
+            self._action_results[bootstrap_revision] = {'action': action, **result}
+        return result
+
+    def _reconcile(self, bootstrap):
+        desired_state = bootstrap.get('desired_state')
+        if desired_state not in DESIRED_STATES:
+            raise BoundaryError(f'Unsupported desired workspace state: {desired_state}.')
+        status = self.runtime.status(self.public_id)
+        if desired_state == 'running':
+            if status == 'running':
+                return {'state': 'running', 'detail': 'Workspace is running.', 'ack_revision': None, 'failure_key': None}
+            return self._execute_action('launch', bootstrap, ack_revision=None)
+        if desired_state == 'paused':
+            if status == 'paused':
+                return {'state': 'paused', 'detail': 'Workspace is paused.', 'ack_revision': None, 'failure_key': None}
+            if status == 'running':
+                return self._execute_action('pause', bootstrap, ack_revision=None)
+            return {'state': 'stopped', 'detail': 'Workspace is stopped.', 'ack_revision': None, 'failure_key': None}
+        if desired_state == 'stopped':
+            if status in {'running', 'paused'}:
+                return self._execute_action('stop', bootstrap, ack_revision=None)
+            return {'state': 'stopped', 'detail': 'Workspace is stopped.', 'ack_revision': None, 'failure_key': None}
+        # desired_state == 'deleted'
+        exists = status is not None or self.paths.workspace_exists(self.public_id)
+        if exists:
+            return self._execute_action('delete', bootstrap, ack_revision=bootstrap.get('desired_revision'))
+        return {'state': 'deleted', 'detail': 'Workspace resources are deleted.', 'ack_revision': None, 'failure_key': None}
+
+    # ------------------------------------------------------------- reporting
+
+    def _report(self, state, detail, ack_revision, bootstrap, *, force=False):
+        detail = (detail or '')[:DETAIL_MAX]
+        now = self._clock()
+        key = (state, detail, ack_revision)
+        if (
+            not force
+            and self._last_report == key
+            and self._last_report_at is not None
+            and now - self._last_report_at < HEARTBEAT_SECONDS
+        ):
+            return False
+        resources = self._resources(bootstrap, {'reported_state': state})
+        self.api.report_state(
+            state=state,
+            state_detail=detail,
+            desired_revision=ack_revision,
+            supervisor_id=self.config.supervisor_id,
+            resources=resources,
+        )
+        self._last_report = key
+        self._last_report_at = now
+        return True
+
+    # ------------------------------------------------------------------ tick
+
+    def tick(self):
+        self.ensure_signing_key()
+        bootstrap = self.api.get_state()
+        self.validate_bootstrap(bootstrap)
+        self.store.cache_bootstrap(bootstrap)
+        revision = bootstrap.get('desired_revision')
+        desired_state = bootstrap.get('desired_state')
+        pending_action = bootstrap.get('pending_action')
+        failure_key = (revision, desired_state, pending_action)
+        flushed = 0
+        try:
+            if self._failure_key == failure_key:
+                state, detail, ack_revision = 'error', self._failure_detail or 'Workspace action failed.', None
+            elif pending_action:
+                if self._failure_key is not None:
+                    self._failure_key = None
+                cached = self._action_results.get(revision)
+                if cached and cached.get('action') == pending_action:
+                    state = cached['state']
+                    detail = cached['detail']
+                    ack_revision = cached['ack_revision']
+                else:
+                    if self._failure_key is not None:
+                        self._failure_key = None
+                    result = self._execute_action(
+                        pending_action, bootstrap, ack_revision=revision,
+                    )
+                    state, detail, ack_revision = result['state'], result['detail'], result['ack_revision']
+            else:
+                if self._failure_key is not None:
+                    self._failure_key = None
+                result = self._reconcile(bootstrap)
+                state, detail, ack_revision = result['state'], result['detail'], result['ack_revision']
+        except SupervisorError as exc:
+            detail = (str(exc) or 'Workspace action failed.')[:DETAIL_MAX]
+            if not getattr(exc, 'supervisor_audited', False):
+                try:
+                    self._append_event(
+                        pending_action or 'reconcile', 'failed', detail=detail,
+                        bootstrap=bootstrap,
+                        data={'error_type': type(exc).__name__, 'pending_action': pending_action},
+                    )
+                except SupervisorError:
+                    self.log.exception('Could not append supervisor failure audit event')
+            self._failure_key = failure_key
+            self._failure_detail = detail
+            state, detail, ack_revision = 'error', detail, None
+        reported = self._report(state, detail, ack_revision, bootstrap)
+        flushed = self.flush_audit()
+        return {
+            'state': state,
+            'detail': detail,
+            'ack_revision': ack_revision,
+            'reported': reported,
+            'flushed_events': flushed,
+        }
+
+    def flush_audit(self):
+        self.ensure_signing_key()
+        total = 0
+        for _ in range(20):
+            batch = self.store.next_batch(self.public_id, self._key, self._key_id)
+            if batch is None:
+                break
+            payload, events = batch
+            response = self.api.submit_audit_batch(payload)
+            server_batch = response.get('batch') if isinstance(response, dict) else None
+            self.store.mark_batch_submitted(events, server_batch)
+            total += len(events)
+        return total
+
+    def run_forever(self, *, max_ticks=None, stop_event=None):
+        ticks = 0
+        consecutive_errors = 0
+        while (max_ticks is None or ticks < max_ticks) and not (stop_event and stop_event.is_set()):
+            ticks += 1
+            try:
+                result = self.tick()
+                consecutive_errors = 0
+                self.log.info(
+                    'Workspace %s observed=%s reported=%s flushed=%s',
+                    self.public_id, result['state'], result['reported'], result['flushed_events'],
+                )
+            except Exception as exc:  # noqa: BLE001 - long-running service boundary
+                consecutive_errors += 1
+                self.log.error('Supervisor cycle failed (%s): %s', type(exc).__name__, exc)
+            if max_ticks is not None and ticks >= max_ticks:
+                break
+            delay = min(self.config.poll_interval * (2 ** min(consecutive_errors, 5)), 60.0)
+            if stop_event:
+                stop_event.wait(delay)
+            else:
+                self._sleep(delay)

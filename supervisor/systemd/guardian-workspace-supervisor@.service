@@ -1,0 +1,18 @@
+[Unit]
+Description=Guardian workspace supervisor (%i)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=%h/.config/guardian/workspace-supervisor/%i.env
+
+[Service]
+Type=simple
+# User unit: install under ~/.config/systemd/user and enable with --user.
+# Run as a dedicated rootless account, never as root or a child's desktop login.
+EnvironmentFile=%h/.config/guardian/workspace-supervisor/%i.env
+ExecStart=/usr/bin/env guardian-workspace-supervisor
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

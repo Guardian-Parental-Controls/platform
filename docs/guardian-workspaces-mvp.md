@@ -57,12 +57,21 @@ Default product choices used for the MVP:
 The following remain outside this implementation and must not be claimed as
 delivered:
 
-- No rootless Podman, container runtime, VM, guest image, GPU/USB research
-  profile, Hyper-V, WSL2 or Windows supervisor implementation.
+- The control-plane MVP itself does not launch containers. A separate
+  **local supervisor core** now lives in `platform/supervisor/`: it runs a
+  pinned local image with rootless Podman, `--pull=never`, read-only rootfs,
+  dropped capabilities, `no-new-privileges`, resource limits and
+  `--network=none`. See `supervisor/README.md` for the remaining gaps: it still
+  shares the supervisor host UID across workspaces, does not verify signed
+  images yet, and does not enforce continuous disk quotas or session timers.
+- No VM guest image or streaming viewer, GPU/USB research profile, Hyper-V,
+  WSL2 or Windows supervisor implementation.
 - No real package download proxy, quarantine store, scanner engine, SBOM
   generator or vulnerability feed. The control plane consumes and decides on
   structured reports submitted by a supervisor.
-- No real network enforcement, DNS filtering, gateway or LAN isolation.
+- No gateway, web proxy, DNS filtering, package mirror or LAN isolation. The
+  current local supervisor runs containers with no network at all, which holds
+  the boundary closed until those services exist.
 - No browser viewer for the child, no real workspace file sync/import path.
 - No AI summaries, no model provider configuration and no automatic
   punishment, deletion or accusation logic.
@@ -104,6 +113,13 @@ New server modules:
 - `scripts/workspace_simulator.py` — manual supervisor test harness.
 - `tests/test_workspaces_*.py` and `tests/workspace_test_utils.py` — automated
   tests.
+- `supervisor/guardian_supervisor/` — separate local supervisor core:
+  configuration, pinned local image catalogue, symlink-safe workspace paths,
+  fixed rootless Podman runtime adapter, SQLite audit queue with Ed25519
+  batches, supervisor HTTP client and reconciliation loop.
+- `supervisor/systemd/` — sample user systemd unit.
+- `tests/test_workspace_supervisor_integration.py` — live HTTP integration test
+  between the supervisor core and the Flask supervisor API.
 
 The platform server dependency `cryptography>=42.0.0` was added to
 `server/requirements.txt`. English translation keys for the new UI were added
@@ -417,7 +433,17 @@ canonical catalog at `platform/i18n/en/server.yaml`; this checkout uses the
 sibling `translations` repository instead. The excluded
 `tests/test_asyncio_sync.py::test_run_async_with_gevent_and_background_loop`
 hangs in this environment. Neither is part of the workspace implementation.
-All workspace suites (`283` tests) pass.
+All workspace suites (`283` server tests) pass, along with the new
+`test_workspace_supervisor_integration.py` live integration test and the
+supervisor core tests in `platform/supervisor/tests` (`31` tests). Run them
+with:
+
+```bash
+cd platform
+PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q supervisor/tests
+PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q \
+  server/tests/test_workspace_supervisor_integration.py
+```
 
 ## Manual test flow
 
@@ -456,10 +482,14 @@ All workspace suites (`283` tests) pass.
 
 ## Next steps toward real workspaces
 
-The next layer is a separate local supervisor outside the agent channel:
-isolated host service, rootless runtime or VM, signed guest image resolution,
-real package proxy/scanner with quarantine, network gateway lanes and a child
-viewer. The control plane API and audit format here are the contract that
-supervisor will implement. High-assurance Linux isolation and Windows
-(Hyper-V or hardened WSL2) agents remain future phases of the plan at
-`/home/jordanh/.opencode/plan/guardian-workspaces-plan.md`.
+The local supervisor reconciliation loop, audit queue and rootless Podman
+adapter are now in `platform/supervisor/`. Next implementation increments are:
+
+- per-workspace dedicated host identities and continuous disk/session limits;
+- gateway lanes (web, package mirror/gate, project grants) instead of
+  `--network=none`;
+- signed guest image resolution and a curated guest image with a child viewer;
+- connecting the package gate/review services and child annotations to the live
+  supervisor;
+- high-assurance Linux VM isolation and then Windows (Hyper-V or hardened
+  WSL2), as described in `/home/jordanh/.opencode/plan/guardian-workspaces-plan.md`.
