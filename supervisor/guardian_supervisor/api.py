@@ -106,5 +106,31 @@ class WorkspaceApiClient:
     def submit_audit_batch(self, batch):
         return self._request('POST', '/audit-batches', batch)
 
-    def get_audit(self, limit=1):
-        return self._request('GET', f'/audit?limit={int(limit)}')
+    def get_audit(self, limit=1, event_type=None):
+        query = {'limit': int(limit)}
+        if event_type:
+            query['event_type'] = event_type
+        return self._request('GET', '/audit?' + urllib.parse.urlencode(query))
+
+    def submit_package_report(self, report):
+        return self._request('POST', '/package-reports', report)
+
+    def get_network_grants(self):
+        return self._request('GET', '/network-grants')['grants']
+
+    def list_reviews(self, status=None):
+        suffix = '/reviews'
+        if status:
+            suffix += '?' + urllib.parse.urlencode({'status': status})
+        return self._request('GET', suffix)['reviews']
+
+    def get_review(self, review_ref):
+        ref = urllib.parse.quote(str(review_ref), safe='')
+        return self._request('GET', f'/reviews/{ref}')['review']
+
+    def submit_review_request(self, review_request):
+        return self._request('POST', '/reviews', review_request)
+
+    def add_review_annotation(self, review_ref, body):
+        ref = urllib.parse.quote(str(review_ref), safe='')
+        return self._request('POST', f'/reviews/{ref}/annotations', {'body': body})

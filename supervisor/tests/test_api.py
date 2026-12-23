@@ -102,3 +102,41 @@ def test_default_opener_disables_proxies_and_redirects():
     assert all(handler.proxies == {} for handler in proxy)
     redirect = [handler for handler in handlers if type(handler).__name__ == '_NoRedirect']
     assert redirect and redirect[0].redirect_request(None, None, 302, 'Found', {}, 'http://evil.example') is None
+
+def test_api_client_review_package_and_grant_helpers():
+    class SequenceOpener:
+        def __init__(self):
+            self.calls = []
+
+        def open(self, request, timeout):
+            self.calls.append((request.method, request.full_url, request.get_header('Authorization')))
+            url = request.full_url
+            if url.endswith('/network-grants'):
+                payload = {'success': True, 'grants': [{'id': 1, 'status': 'active'}]}
+            elif url.endswith('/reviews?status=needs_parent_review'):
+                payload = {'success': True, 'reviews': [{'id': 2}]}
+            elif url.endswith('/reviews/req%2F1'):
+                payload = {'success': True, 'review': {'id': 3}}
+            elif url.endswith('/reviews'):
+                payload = {'success': True, 'duplicate': False, 'review': {'id': 4}}
+            elif url.endswith('/reviews/4/annotations'):
+                payload = {'success': True, 'annotation': {'id': 5}, 'review': {'id': 4}}
+            elif url.endswith('/package-reports'):
+                payload = {'success': True, 'duplicate': False, 'decision': {'verdict': 'allowed'}}
+            elif url.endswith('/audit?limit=5&event_type=package'):
+                payload = {'success': True, 'events': [], 'append_only': True}
+            else:
+                raise AssertionError(url)
+            return FakeResponse(200, payload)
+
+    opener = SequenceOpener()
+    client = make_client(opener)
+    assert client.get_network_grants() == [{'id': 1, 'status': 'active'}]
+    assert client.list_reviews(status='needs_parent_review') == [{'id': 2}]
+    assert client.get_review('req/1') == {'id': 3}
+    assert client.submit_review_request({'request_id': 'r1'})['review'] == {'id': 4}
+    assert client.add_review_annotation(4, 'Note')['annotation'] == {'id': 5}
+    assert client.submit_package_report({'request_id': 'p1'})['decision'] == {'verdict': 'allowed'}
+    assert client.get_audit(limit=5, event_type='package')['append_only'] is True
+    assert all(call[2] == 'Bearer gws_sup_token' for call in opener.calls)
+    assert any(call[1].endswith('/reviews/req%2F1') for call in opener.calls)
