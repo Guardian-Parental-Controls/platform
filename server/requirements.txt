@@ -20,3 +20,4 @@ pyfamilysafety==2.0.0b4
 python-dateutil>=2.9.0
 sentry-sdk[flask]>=2.5.0
 PyYAML>=6.0.1
+cryptography>=42.0.0

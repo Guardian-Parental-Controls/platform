@@ -1,0 +1,113 @@
+{% extends "_spa_fragment.html" %}
+
+{% block title %}{{ workspace.name }} - {{ t('pages.workspaces.heading') }} - Guardian{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/guardian-workspaces.css', v=server_version) }}">
+{% endblock %}
+
+{% block content %}
+<div class="guardian-page-header">
+    <div class="guardian-page-header__intro">
+        <div class="mb-2">
+            <a href="/workspaces" class="small text-decoration-none">
+                <i class="fas fa-arrow-left me-1"></i> {{ t('pages.workspaces.back_to_list') }}
+            </a>
+        </div>
+        <h1 class="guardian-page-title mb-1">
+            <i class="fas fa-cube text-primary me-1"></i> <span id="wd-title">{{ workspace.name }}</span>
+            <span id="wd-state" class="badge bg-secondary align-middle ms-2">{{ workspace.state }}</span>
+        </h1>
+        <p class="guardian-page-lead mb-0">
+            {{ workspace.managed_user.username }} · {{ workspace.profile.label }} · <span class="font-monospace small">{{ workspace.public_id }}</span>
+        </p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-refresh">
+            <i class="fas fa-rotate me-1"></i> {{ t('pages.workspaces.refresh') }}
+        </button>
+    </div>
+</div>
+
+<div id="wd-notice" class="alert d-none" role="alert" aria-live="polite"></div>
+
+<div class="row g-4">
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-overview-card">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h5 class="mb-0"><i class="fas fa-tower-control me-1"></i> {{ t('pages.workspaces.overview_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-overview-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-policy-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-sliders me-1"></i> {{ t('pages.workspaces.policy_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-policy-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-packages-card">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h5 class="mb-0"><i class="fas fa-box-open me-1"></i> {{ t('pages.workspaces.packages_heading') }}</h5>
+                <small class="text-secondary">{{ t('pages.workspaces.read_only') }}</small>
+            </div>
+            <div class="card-body" id="wd-packages-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-reviews-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-magnifying-glass-chart me-1"></i> {{ t('pages.workspaces.reviews_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-reviews-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-grants-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-network-wired me-1"></i> {{ t('pages.workspaces.grants_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-grants-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-audit-card">
+            <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <h5 class="mb-0"><i class="fas fa-clipboard-list me-1"></i> {{ t('pages.workspaces.audit_heading') }}</h5>
+                <div class="btn-group btn-group-sm" role="group" aria-label="{{ t('pages.workspaces.summary_mode_aria') }}" id="wd-summary-mode-group">
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="automatic">{{ t('pages.workspaces.mode_automatic') }}</button>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="guided">{{ t('pages.workspaces.mode_guided') }}</button>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="technical">{{ t('pages.workspaces.mode_technical') }}</button>
+                </div>
+            </div>
+            <div class="card-body" id="wd-audit-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="application/json" id="workspace-initial-data">{{ workspace | tojson }}</script>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/guardian-workspaces.js', v=server_version) }}"></script>
+{% endblock %}

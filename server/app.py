@@ -258,6 +258,7 @@ from src.blueprints import (
     ui_schedule_bp,
     ui_apparmor_bp,
     ui_spa_bp,
+    ui_workspaces_bp,
     api_devices_bp,
     api_users_bp,
     api_schedule_bp,
@@ -284,6 +285,8 @@ from src.blueprints import (
     api_ai_bp,
     sharing_api_bp,
     api_session_bp,
+    api_workspaces_bp,
+    api_workspace_supervisor_bp,
 )
 
 @app.before_request
@@ -513,6 +516,7 @@ app.register_blueprint(ui_dashboard_bp)
 app.register_blueprint(ui_schedule_bp)
 app.register_blueprint(ui_apparmor_bp)
 app.register_blueprint(ui_spa_bp)
+app.register_blueprint(ui_workspaces_bp)
 app.register_blueprint(api_devices_bp)
 app.register_blueprint(api_users_bp)
 app.register_blueprint(api_schedule_bp)
@@ -542,6 +546,9 @@ app.register_blueprint(sharing_api_bp)
 app.register_blueprint(api_session_bp)
 app.register_blueprint(api_ai_bp)
 csrf.exempt(api_ai_bp)
+app.register_blueprint(api_workspaces_bp)
+app.register_blueprint(api_workspace_supervisor_bp)
+csrf.exempt(api_workspace_supervisor_bp)
 app.register_blueprint(websocket_bp)
 
 

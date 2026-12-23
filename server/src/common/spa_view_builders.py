@@ -742,3 +742,46 @@ def build_admin_app_policies_context():
             for policy in policies
         },
     }
+
+
+def _accessible_workspace_children():
+    from src.common.helpers import get_accessible_child_ids
+
+    parent_id, _hh_ids = get_current_parent_and_household()
+    child_ids = sorted(get_accessible_child_ids(parent_id or -1))
+    if not child_ids:
+        return []
+    return (
+        ManagedUser.query.filter(ManagedUser.id.in_(child_ids))
+        .order_by(ManagedUser.username.asc())
+        .all()
+    )
+
+
+def build_workspaces_context():
+    from src.workspaces.catalog import DEFAULT_PROFILE_KEY, list_profiles
+
+    children = _accessible_workspace_children()
+    return {
+        'template': 'workspaces.html',
+        'children': children,
+        'profiles': list_profiles(),
+        'default_profile_key': DEFAULT_PROFILE_KEY,
+    }
+
+
+def build_workspace_detail_context(workspace_ref):
+    from src.workspaces import service
+    from src.workspaces.errors import WorkspaceError
+
+    children = _accessible_workspace_children()
+    try:
+        workspace = service.get_workspace(workspace_ref)
+    except WorkspaceError as exc:
+        abort(exc.status_code)
+    if workspace.managed_user_id not in {child.id for child in children}:
+        abort(403)
+    return {
+        'template': 'workspace_detail.html',
+        'workspace': service.workspace_detail(workspace),
+    }
