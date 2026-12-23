@@ -1,11 +1,14 @@
 """REST API for desktop device screenshot history."""
 
+import json
 import logging
-from src.common.errors import public_error_message
-
-from flask import Blueprint, jsonify, request, session, send_file
+import queue
+from datetime import datetime, timezone
 from io import BytesIO
 
+from flask import Blueprint, Response, jsonify, request, send_file, session, stream_with_context
+
+from src.common.errors import public_error_message
 from src.models import AgentDevice
 from src.device.screenshot_settings import (
     build_settings_summary,
@@ -16,7 +19,10 @@ from src.device.screenshot_settings import (
 from src.device.screenshots import (
     delete_all_screenshots_for_device,
     get_screenshot_by_id,
+    get_screenshot_media,
+    list_screenshot_timeline,
     list_screenshots_for_device,
+    parse_screenshot_timestamp,
 )
 from src.agent.helper import AgentConnectionManager
 
@@ -123,6 +129,27 @@ def sync_device_screenshot_settings(system_id):
     }), status_code
 
 
+def _int_arg(name, default):
+    raw = request.args.get(name)
+    if raw is None or raw.strip() == '':
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'{name} must be an integer') from exc
+
+
+def _parse_time_arg(name):
+    raw = (request.args.get(name) or '').strip()
+    if not raw:
+        return None
+    return parse_screenshot_timestamp(raw, field_name=name)
+
+
+def _format_sse_event(event_name, payload):
+    return f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+
+
 @api_screenshots_bp.route('/api/devices/<system_id>/screenshots', methods=['GET'])
 def list_device_screenshots(system_id):
     auth_response = _require_auth()
@@ -133,16 +160,104 @@ def list_device_screenshots(system_id):
     if error_response is not None:
         return error_response
 
-    page = int(request.args.get('page', 1))
-    per_page = int(request.args.get('per_page', 24))
+    from src.common.helpers import check_parent_device_access
+    check_parent_device_access(system_id)
+
     linux_username = (request.args.get('linux_username') or '').strip() or None
-    result = list_screenshots_for_device(
-        system_id,
-        page=page,
-        per_page=per_page,
-        linux_username=linux_username,
-    )
+    try:
+        page = _int_arg('page', 1)
+        per_page = _int_arg('per_page', 24)
+        start = _parse_time_arg('from')
+        end = _parse_time_arg('to')
+        result = list_screenshots_for_device(
+            system_id,
+            page=page,
+            per_page=per_page,
+            linux_username=linux_username,
+            start=start,
+            end=end,
+            before=(request.args.get('before') or '').strip() or None,
+            after=(request.args.get('after') or '').strip() or None,
+        )
+    except ValueError as exc:
+        return jsonify({
+            'success': False,
+            'message': public_error_message(exc, 'Invalid screenshot query'),
+        }), 400
     return jsonify({'success': True, **result})
+
+
+@api_screenshots_bp.route('/api/devices/<system_id>/screenshots/timeline', methods=['GET'])
+def get_device_screenshot_timeline(system_id):
+    auth_response = _require_auth()
+    if auth_response is not None:
+        return auth_response
+
+    device, error_response = _get_desktop_device_or_404(system_id)
+    if error_response is not None:
+        return error_response
+
+    from src.common.helpers import check_parent_device_access
+    check_parent_device_access(system_id)
+
+    linux_username = (request.args.get('linux_username') or '').strip() or None
+    try:
+        result = list_screenshot_timeline(
+            system_id,
+            start=_parse_time_arg('from'),
+            end=_parse_time_arg('to'),
+            bucket_seconds=_int_arg('bucket_seconds', None),
+            linux_username=linux_username,
+        )
+    except ValueError as exc:
+        return jsonify({
+            'success': False,
+            'message': public_error_message(exc, 'Invalid screenshot timeline query'),
+        }), 400
+    return jsonify({'success': True, **result})
+
+
+@api_screenshots_bp.route('/api/devices/<system_id>/screenshots/events', methods=['GET'])
+def stream_device_screenshot_events(system_id):
+    auth_response = _require_auth()
+    if auth_response is not None:
+        return auth_response
+
+    device, error_response = _get_desktop_device_or_404(system_id)
+    if error_response is not None:
+        return error_response
+
+    from src.common.helpers import check_parent_device_access
+    check_parent_device_access(system_id)
+
+    from src.device.screenshot_events import screenshot_events_hub
+
+    def generate():
+        subscriber_queue = screenshot_events_hub.subscribe(system_id)
+        try:
+            yield _format_sse_event('ready', {
+                'type': 'ready',
+                'ts': datetime.now(timezone.utc).isoformat(),
+            })
+            while True:
+                try:
+                    payload = subscriber_queue.get(timeout=30)
+                except queue.Empty:
+                    yield ': keepalive\n\n'
+                    continue
+                event_name = payload.get('type') or 'screenshot'
+                yield _format_sse_event(event_name, payload)
+        finally:
+            screenshot_events_hub.unsubscribe(system_id, subscriber_queue)
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        },
+    )
 
 
 @api_screenshots_bp.route('/api/screenshots/<int:screenshot_id>', methods=['GET'])
@@ -158,11 +273,39 @@ def get_screenshot_image(screenshot_id):
     from src.common.helpers import check_parent_device_access
     check_parent_device_access(screenshot.system_id)
 
-    return send_file(
-        BytesIO(screenshot.data),
-        mimetype=screenshot.mime_type,
+    data, mime_type = get_screenshot_media(screenshot)
+    response = send_file(
+        BytesIO(data),
+        mimetype=mime_type,
         download_name=f'screenshot-{screenshot.screenshot_id}.jpg',
     )
+    response.set_etag(screenshot.content_hash)
+    response.headers['Cache-Control'] = 'private, max-age=86400'
+    return response
+
+
+@api_screenshots_bp.route('/api/screenshots/<int:screenshot_id>/thumbnail', methods=['GET'])
+def get_screenshot_thumbnail(screenshot_id):
+    auth_response = _require_auth()
+    if auth_response is not None:
+        return auth_response
+
+    screenshot = get_screenshot_by_id(screenshot_id)
+    if screenshot is None:
+        return jsonify({'success': False, 'message': 'Screenshot not found'}), 404
+
+    from src.common.helpers import check_parent_device_access
+    check_parent_device_access(screenshot.system_id)
+
+    data, mime_type = get_screenshot_media(screenshot, thumbnail=True)
+    response = send_file(
+        BytesIO(data),
+        mimetype=mime_type,
+        download_name=f'screenshot-{screenshot.screenshot_id}-thumb.jpg',
+    )
+    response.set_etag(f'{screenshot.content_hash}-thumb')
+    response.headers['Cache-Control'] = 'private, max-age=86400'
+    return response
 
 
 @api_screenshots_bp.route('/api/devices/<system_id>/screenshots/capture', methods=['POST'])

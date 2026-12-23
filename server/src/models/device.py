@@ -406,6 +406,8 @@ class DeviceScreenshot(db.Model):
     content_hash = db.Column(db.String(64), nullable=False)
     active_window_title = db.Column(db.String(255), nullable=True)
     data = db.Column(db.LargeBinary, nullable=False)
+    thumbnail_data = db.Column(db.LargeBinary, nullable=True)
+    thumbnail_mime_type = db.Column(db.String(64), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -419,19 +421,27 @@ class DeviceScreenshot(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint('system_id', 'screenshot_id', name='device_screenshot_uc'),
-        db.Index('device_screenshot_system_captured_idx', 'system_id', 'captured_at'),
+        db.Index(
+            'device_screenshot_system_captured_id_idx',
+            'system_id',
+            'captured_at',
+            'id',
+        ),
     )
 
     def __repr__(self):
         return f'<DeviceScreenshot {self.system_id} {self.screenshot_id}>'
 
     def to_summary_dict(self):
+        captured_at = self.captured_at
+        if captured_at is not None and captured_at.tzinfo is None:
+            captured_at = captured_at.replace(tzinfo=timezone.utc)
         return {
             'id': self.id,
             'screenshot_id': self.screenshot_id,
             'system_id': self.system_id,
             'linux_username': self.linux_username,
-            'captured_at': self.captured_at.isoformat() if self.captured_at else None,
+            'captured_at': captured_at.isoformat() if captured_at else None,
             'mime_type': self.mime_type,
             'width': self.width,
             'height': self.height,

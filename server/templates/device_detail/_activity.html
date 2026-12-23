@@ -57,21 +57,37 @@
                                 </div>
                             </div>
 
-                            <!-- Timeline Slider & Track Area -->
+                            <!-- Frigate-style Canvas Timeline -->
                             <div class="position-relative p-3 bg-body-secondary border rounded mb-3">
-                                <div class="d-flex justify-content-between align-items-center mb-1 text-muted small" style="font-size: 0.75rem; font-family: monospace;">
+                                <div class="d-flex justify-content-between align-items-center mb-2 text-muted small" style="font-size: 0.75rem; font-family: monospace;">
                                     <span id="timeline-time-start">--:--</span>
                                     <span id="timeline-active-time" class="fw-bold text-warning">--:--</span>
                                     <span id="timeline-time-end">--:--</span>
                                 </div>
 
-                                <div class="position-relative d-flex align-items-center py-2">
-                                    <!-- Tick Marks Indicator Grid -->
-                                    <div id="timeline-ticks" class="position-absolute w-100 d-flex justify-content-between px-1" style="height: 12px; pointer-events: none; opacity: 0.25; top: 50%; transform: translateY(-50%); z-index: 1;">
-                                        <!-- Will be dynamically populated with vertical tick lines in JS -->
+                                <div id="screenshot-timeline-root" class="screenshot-timeline-root">
+                                    <canvas id="screenshot-timeline-canvas"
+                                        class="screenshot-timeline-canvas"
+                                        tabindex="0"
+                                        role="slider"
+                                        aria-label="{{ t('tpl.device_detail.activity.screenshot_timeline') }}"
+                                        aria-valuemin="0"
+                                        aria-valuemax="0"
+                                        aria-valuenow="0"
+                                        aria-valuetext=""></canvas>
+                                    <div id="screenshot-timeline-tooltip" class="screenshot-timeline-tooltip d-none">
+                                        <img id="screenshot-timeline-tooltip-img" class="screenshot-timeline-tooltip-img" alt="{{ t('tpl.device_detail.activity.screenshot_preview') }}" loading="lazy">
+                                        <div class="screenshot-timeline-tooltip-meta">
+                                            <div id="screenshot-timeline-tooltip-time" class="fw-semibold"></div>
+                                            <div id="screenshot-timeline-tooltip-window" class="text-truncate"></div>
+                                        </div>
                                     </div>
-                                    <input type="range" id="timeline-range-slider" class="form-range custom-range" min="0" max="0" value="0" style="z-index: 2; cursor: pointer; position: relative;">
                                 </div>
+
+                                <div class="screenshot-timeline-minimap-wrap mt-2">
+                                    <canvas id="screenshot-timeline-minimap" class="screenshot-timeline-minimap" aria-hidden="true"></canvas>
+                                </div>
+                                <div id="screenshot-timeline-note" class="small text-secondary mt-2 d-none"></div>
                             </div>
 
                             <!-- Controls Toolbar -->
@@ -84,7 +100,7 @@
                                     
                                     <!-- Play/Pause Autoplay Button -->
                                     <button type="button" id="timeline-play-btn" class="btn btn-sm btn-warning fw-bold" title="{{ t('tpl.device_detail.activity.play_pause_autoplay_spacebar') }}">
-                                        <i class="fas fa-play me-1"></i> <span id="timeline-play-label">Play</span>
+                                        <i class="fas fa-play me-1"></i> <span id="timeline-play-label">{{ t('tpl.device_detail.activity.play') }}</span>
                                     </button>
 
                                     <!-- Step Forward Button -->
@@ -93,20 +109,38 @@
                                     </button>
                                 </div>
 
-                                <div class="d-flex align-items-center gap-3">
-                                    <!-- Playback Speed Control -->
-                                    <div class="d-flex align-items-center gap-2">
-                                        <span class="small text-secondary fw-semibold">{{ t('pages.device_detail.speed') }}</span>
-                                        <select id="timeline-speed-select" class="form-select form-select-sm py-0.5 px-2" style="width: auto; font-size: 0.8rem;">
-                                            <option value="1000" selected>1s</option>
-                                            <option value="500">0.5s</option>
-                                            <option value="250">0.25s</option>
-                                            <option value="2000">2s</option>
-                                        </select>
+                                <div class="d-flex align-items-center gap-2">
+                                    <!-- Timeline Zoom & Live Controls -->
+                                    <div class="btn-group btn-group-sm" role="group" aria-label="{{ t('tpl.device_detail.activity.timeline_zoom_controls') }}">
+                                        <button type="button" id="timeline-zoom-in-btn" class="btn btn-outline-secondary" title="{{ t('tpl.device_detail.activity.zoom_in') }}">
+                                            <i class="fas fa-search-plus"></i>
+                                        </button>
+                                        <button type="button" id="timeline-zoom-out-btn" class="btn btn-outline-secondary" title="{{ t('tpl.device_detail.activity.zoom_out') }}">
+                                            <i class="fas fa-search-minus"></i>
+                                        </button>
+                                        <button type="button" id="timeline-fit-btn" class="btn btn-outline-secondary" title="{{ t('tpl.device_detail.activity.fit_all') }}">
+                                            <i class="fas fa-compress-arrows-alt"></i>
+                                        </button>
+                                        <button type="button" id="timeline-live-btn" class="btn btn-outline-secondary active" aria-pressed="true" title="{{ t('tpl.device_detail.activity.jump_to_live') }}">
+                                            <i class="fas fa-broadcast-tower me-1"></i><span>{{ t('tpl.device_detail.activity.live') }}</span>
+                                        </button>
                                     </div>
 
-                                    <!-- Counter Label -->
-                                    <span id="timeline-counter-label" class="small fw-semibold text-secondary font-monospace">0 / 0</span>
+                                    <div class="d-flex align-items-center gap-3 ms-2">
+                                        <!-- Playback Speed Control -->
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="small text-secondary fw-semibold">{{ t('pages.device_detail.speed') }}</span>
+                                            <select id="timeline-speed-select" class="form-select form-select-sm py-0.5 px-2" style="width: auto; font-size: 0.8rem;">
+                                                <option value="1000" selected>1s</option>
+                                                <option value="500">0.5s</option>
+                                                <option value="250">0.25s</option>
+                                                <option value="2000">2s</option>
+                                            </select>
+                                        </div>
+
+                                        <!-- Counter Label -->
+                                        <span id="timeline-counter-label" class="small fw-semibold text-secondary font-monospace">0 / 0</span>
+                                    </div>
                                 </div>
                             </div>
                         </div>
