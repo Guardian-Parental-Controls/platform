@@ -60,6 +60,7 @@ SESSION_STARTED_AT = 'session_started_at'
 RESTART_BLOCK_REVISION = 'auto_restart_block_revision'
 RESTART_BLOCK_DETAIL = 'auto_restart_block_detail'
 SERVICE_ACTIVE = 'service_active'
+REGISTERED_KEY_ID = 'registered_key_id'
 CRASH_DETAIL = 'Workspace was recovered after an unexpected supervisor exit and left stopped. Use Launch to start it again.'
 
 
@@ -90,6 +91,7 @@ class WorkspaceSupervisor:
         self._last_report = None
         self._last_report_at = None
         self._recovering = False
+        self._offline = False
         self.public_id = config.workspace_public_id
 
     # ------------------------------------------------------------------ key
@@ -100,8 +102,17 @@ class WorkspaceSupervisor:
             self._key = load_or_create_signing_key(key_path)
             self._key_id = key_id_for(self._key)
             self._public_key = public_key_b64(self._key)
+            self._key_registered = self.store.get_meta(REGISTERED_KEY_ID) == self._key_id
         if not self._key_registered:
-            result = self.api.register_signing_key(self._key_id, self._public_key)
+            try:
+                result = self.api.register_signing_key(self._key_id, self._public_key)
+            except ApiError as exc:
+                if not exc.transient or self.store.get_cached_bootstrap() is None:
+                    raise
+                # Offline after a previous successful sync: keep signing local
+                # queued events and register when the control plane returns.
+                self.log.warning('Control plane unreachable; using existing workspace signing key offline')
+                return self._key
             if (
                 not isinstance(result, dict)
                 or result.get('key_id') != self._key_id
@@ -109,6 +120,7 @@ class WorkspaceSupervisor:
             ):
                 raise SupervisorError('The control plane acknowledged a different signing key.')
             self._key_registered = True
+            self.store.set_meta(REGISTERED_KEY_ID, self._key_id)
         return self._key
 
     # -------------------------------------------------------------- boundary
@@ -456,6 +468,8 @@ class WorkspaceSupervisor:
     # ------------------------------------------------------------- reporting
 
     def _report(self, state, detail, ack_revision, bootstrap, *, force=False):
+        if self._offline:
+            return False
         detail = (detail or '')[:DETAIL_MAX]
         now = self._clock()
         key = (state, detail, ack_revision)
@@ -521,9 +535,22 @@ class WorkspaceSupervisor:
 
     def tick(self):
         self.ensure_signing_key()
-        bootstrap = self.api.get_state()
+        try:
+            bootstrap = self.api.get_state()
+        except ApiError as exc:
+            if not exc.transient:
+                raise
+            cached = self.store.get_cached_bootstrap()
+            if cached is None:
+                raise
+            bootstrap = cached
+            self._offline = True
+            self.log.warning('Control plane unreachable; using cached workspace policy offline')
+        else:
+            self._offline = False
         self.validate_bootstrap(bootstrap)
-        self.store.cache_bootstrap(bootstrap)
+        if not self._offline:
+            self.store.cache_bootstrap(bootstrap)
         revision = bootstrap.get('desired_revision')
         desired_state = bootstrap.get('desired_state')
         pending_action = bootstrap.get('pending_action')
@@ -574,7 +601,7 @@ class WorkspaceSupervisor:
             self._failure_detail = detail
             state, detail, ack_revision = 'error', detail, None
         reported = self._report(state, detail, ack_revision, bootstrap)
-        flushed = self.flush_audit()
+        flushed = 0 if self._offline else self.flush_audit()
         return {
             'state': state,
             'detail': detail,

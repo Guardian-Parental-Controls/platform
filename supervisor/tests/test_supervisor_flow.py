@@ -38,15 +38,22 @@ class FakeApi:
         self.accepted = {}
         self.fail_reports = 0
         self.fail_submits = 0
+        self.offline = False
 
     def register_signing_key(self, key_id, public_key):
+        if self.offline:
+            raise ApiError('offline')
         self.registered.append((key_id, public_key))
         return {'key_id': key_id, 'public_key': public_key, 'duplicate': len(self.registered) > 1}
 
     def get_state(self):
+        if self.offline:
+            raise ApiError('offline')
         return copy.deepcopy(self.bootstrap)
 
     def report_state(self, **kwargs):
+        if self.offline:
+            raise ApiError('offline')
         if self.fail_reports:
             self.fail_reports -= 1
             raise ApiError('temporary report failure', status=503)
@@ -57,6 +64,8 @@ class FakeApi:
         return {'public_id': WS_ID}
 
     def submit_audit_batch(self, payload):
+        if self.offline:
+            raise ApiError('offline')
         if self.fail_submits:
             self.fail_submits -= 1
             raise ApiError('temporary audit failure', status=503)
@@ -455,3 +464,54 @@ def test_crash_recovery_restores_missing_project_from_latest_snapshot(tmp_path):
         if event['action'] == 'workspace.crash_recovery'
     ][-1]
     assert last_event['data']['project_restored_from_snapshot'] is True
+
+
+def test_offline_mode_uses_cached_policy_and_flushes_after_reconnect(tmp_path):
+    supervisor, api, runtime, paths, store = make_supervisor(tmp_path)
+    first = supervisor.tick()
+    assert first['state'] == 'running'
+    assert store.count_pending() == 0
+    first_batches = len(api.batches)
+
+    # The next poll caches revision 2, executes pause, but reporting fails.
+    api.bootstrap.update(desired_state='paused', desired_revision=2, pending_action='pause')
+    api.fail_reports = 1
+    with pytest.raises(ApiError):
+        supervisor.tick()
+    assert runtime.container == 'paused'
+    assert store.get_cached_bootstrap()['desired_revision'] == 2
+    assert store.count_pending() >= 2
+
+    # Control plane is now unreachable. The cached policy keeps the paused
+    # workspace consistent and queues audit instead of failing or relaunching.
+    api.offline = True
+    offline = supervisor.tick()
+    assert offline['state'] == 'paused'
+    assert offline['reported'] is False
+    assert offline['flushed_events'] == 0
+    assert runtime.container == 'paused'
+    assert [call[0] for call in runtime.calls].count('pause') == 1
+    queued_before = store.count_pending()
+
+    # A fresh process with the cached policy and registration metadata can also
+    # continue offline without recreating the signing key or relaunching.
+    restarted = WorkspaceSupervisor(
+        supervisor.config, api=api, runtime=runtime, paths=paths,
+        images=ImageCatalogue({'starter@mvp-1': IMAGE}),
+        clock=FakeClock(),
+    )
+    restarted_result = restarted.tick()
+    assert restarted_result['state'] == 'paused'
+    assert restarted._offline is True
+    assert runtime.container == 'paused'
+
+    # Reconnect: configuration sync, report acknowledgement and queued signed batches.
+    api.offline = False
+    api.fail_reports = 0
+    online = supervisor.tick()
+    assert online['state'] == 'paused'
+    assert online['reported'] is True
+    assert online['flushed_events'] >= 2
+    assert len(api.batches) > first_batches
+    assert store.count_pending() == 0
+    assert api.bootstrap['pending_action'] is None
