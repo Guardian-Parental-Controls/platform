@@ -530,6 +530,55 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q \
 6. Re-run the simulator with the same `--key-file` and a fresh `--run-id` to
    verify batch sequence continuation and key reuse.
 
+## Live end-to-end verification
+
+A full live exercise was run on this Linux host with real rootless Podman
+6.2.1, a real migrated SQLite database and Flask HTTP server, a real child
+viewer and transfer gate, live loopback gateway/package-gate sockets, and a
+real Python 3.12 Alpine container for both the workspace supervisor and the
+review runner (SELinux enforcing). The 20-step flow passed:
+
+1. Migrate a fresh SQLite database with Alembic and seed a parent/child family.
+2. Log in over HTTP with CSRF and verify the parent workspace SPA pages.
+3. Create a workspace through the parent API and rotate the supervisor token
+   (old token rejected, new token accepted).
+4. Preview, apply, boundary-reject and roll back policy versions.
+5. Run the real signed image build (`guardian-images build`) against Podman and
+   sign the resulting local image catalogue; preflight passes.
+6. Launch the real rootless workspace container through the supervisor; verify
+   the gateway proxy denies a private destination.
+7. Run the review runner in a real disposable rootless container against a
+   SELinux-labeled workspace copy.
+8. Exercise transfer import, clean export, content-paused export and
+   behavior-blocked export; annotate as child in the live viewer; resolve as
+   parent; retry the gated export successfully.
+9. Submit a project network grant, confirm the supervisor syncs it into the
+   live gateway policy and forwards gateway audit events into signed control-
+   plane audit batches; revoke the grant and confirm removal.
+10. Exercise the live package gate proxy against a fake PyPI upstream: clean
+    package allowed then served from cache, malicious package hard-blocked,
+    feed rescan yields an advisory warning with suggested fixed version and
+    no uninstall/substitution; sync decisions to the control plane.
+11. Run pause, launch, stop, launch, reset-tools and reset-clean against the
+    real container runtime; verify signed supervisor audit chain, deterministic
+    summaries, grounded-AI fallback and SPA fragments.
+12. Delete the workspace and confirm its container is removed.
+
+Two real host-compatibility bugs were found and fixed during this exercise:
+
+- The image builder passed `--userns=keep-id` to rootless `podman build`;
+  Podman 6.2.1 rejects that container-run flag for builds, so it was removed
+  from the fixed build flags (rootless builds already use the caller's user
+  namespace) with a regression test.
+- Review-runner bind mounts lacked the `:rw,Z` private SELinux label option
+  and failed with `Permission denied` on enforcing SELinux hosts; tests now
+  assert the label option.
+
+Not covered by this live run: printing to the gateway from inside the actual
+workspace container (containers still use `--network=none`; gateway policy and
+audit sync are tested over live loopback sockets), KVM/VM profiles, a real
+desktop guest image, real malware scanners/advisory feeds, and Windows.
+
 ## Next steps toward real workspaces
 
 The local components now cover lifecycle reconciliation, audit, signed

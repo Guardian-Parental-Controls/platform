@@ -92,8 +92,8 @@ def test_build_run_argv_has_fixed_containment_flags(tmp_path: Path, write_fake_p
         assert "--userns=keep-id" in argv
         assert "--pull=never" in argv
         assert f"--workdir={CONTAINER_WORKSPACE}" in argv
-        assert f"--volume={prepared.workspace}:{CONTAINER_WORKSPACE}:rw" in argv
-        assert f"--volume={prepared.output}:{CONTAINER_OUTPUT}:rw" in argv
+        assert f"--volume={prepared.workspace}:{CONTAINER_WORKSPACE}:rw,Z" in argv
+        assert f"--volume={prepared.output}:{CONTAINER_OUTPUT}:rw,Z" in argv
         volumes = [arg for arg in argv if arg.startswith("--volume=")]
         assert len(volumes) == 2
         assert not any(arg.startswith("--env-host") for arg in argv)

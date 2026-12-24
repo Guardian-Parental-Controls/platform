@@ -38,8 +38,10 @@ workspace before and after, and adds deterministic contextual notes.
     and `/run`, `--userns=keep-id`, `--pull=never`, `--rm`, a fixed workdir, a
     bounded timeout, and limits on captured stdout/stderr.
   - Only a disposable copy of the project (`/workspace`) and an empty output
-    directory (`/output`) are mounted. Both are created under a temporary
-    directory owned by the adapter and deleted in a `finally` block.
+    directory (`/output`) are mounted with the private `:rw,Z` SELinux label
+    option so rootless containers can read them on enforcing SELinux hosts;
+    both are created under a temporary directory owned by the adapter and
+    deleted in a `finally` block.
   - Container environment is a fixed synthetic set (`HOME=/tmp/home`,
     `PATH=/usr/local/bin:/usr/bin:/bin`, placeholder AWS/GitHub tokens, etc.).
     Host environment is not forwarded to the container; the container engine

@@ -320,8 +320,8 @@ class PodmanRuntime:
             argv.append(f"--env={key}={value}")
         argv.extend(
             [
-                f"--volume={workspace}:{CONTAINER_WORKSPACE}:rw",
-                f"--volume={output}:{CONTAINER_OUTPUT}:rw",
+                f"--volume={workspace}:{CONTAINER_WORKSPACE}:rw,Z",
+                f"--volume={output}:{CONTAINER_OUTPUT}:rw,Z",
                 self.image,
             ]
         )

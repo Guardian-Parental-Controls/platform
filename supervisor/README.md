@@ -22,7 +22,10 @@ It cannot send commands, environment variables, mounts or image URLs.
   blocks automatic relaunch until the parent changes the desired revision.
 - Runs rootless Podman with `--pull=never`, a pinned local image ID, read-only
   root filesystem, tmpfs `/tmp` and `/run`, all capabilities dropped,
-  `no-new-privileges`, PID/memory/CPU limits and `--network=none`.
+  `no-new-privileges`, PID/memory/CPU limits and `--network=none`. Only the
+  private `project` and `env` directories are bind-mounted, with the private
+  `:rw,Z` SELinux relabel option so rootless containers can access them on
+  enforcing SELinux hosts.
 - Refuses to run as root, refuses `security-lab`/VM profiles and refuses to
   launch when no pinned local image is present.
 - Creates bounded, symlink-safe project snapshots on stop, limit expiry and
