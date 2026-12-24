@@ -5,7 +5,7 @@
 {% block title %}{{ t('pages.device_detail.title', label=device_label) }}{% endblock %}
 
 {% block top_nav_center %}
-<div class="device-detail-top-nav-desktop d-none d-xl-flex align-items-center justify-content-center w-100 min-w-0">
+<div class="device-detail-top-nav-desktop d-none d-xxl-flex align-items-center justify-content-center w-100 min-w-0">
     {{ device_detail_tabs() }}
 </div>
 {% endblock %}
@@ -36,7 +36,7 @@
     </div>
 </div>
 
-<nav class="device-detail-sub-rail d-xl-none" aria-label="{{ t('pages.device_detail.tab_nav_label') }}">
+<nav class="device-detail-sub-rail d-xxl-none" aria-label="{{ t('pages.device_detail.tab_nav_label') }}">
     <div class="device-detail-sub-rail__scroll">
         {{ device_detail_tabs(mobile=true) }}
     </div>

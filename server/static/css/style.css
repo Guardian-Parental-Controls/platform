@@ -8,7 +8,7 @@ Supportive safety utility — Sage, Ivory, Charcoal
 :root {
   /* Core palette — sage parental portal */
   --guardian-sage: #4A6B5D;
-  --guardian-sage-light: #5d8272;
+  --guardian-sage-light: #45695b;
   --guardian-sage-dark: #3d574c;
   --guardian-sage-subtle: #e8efeb;
   --guardian-ivory: #FBFBF9;
@@ -19,9 +19,10 @@ Supportive safety utility — Sage, Ivory, Charcoal
   --guardian-accent-text: #4A6B5D;
   --guardian-sidebar-text-muted: #c5d4cc;
   --guardian-warm-border: #e2e8f0;
-  --guardian-attention: #b8956a;
+  --guardian-attention: #7a4e14;
   --guardian-attention-bg: #faf6f0;
-  --guardian-remove: #8b6f63;
+  --guardian-on-attention: #ffffff;
+  --guardian-remove: #7a4f45;
   --guardian-remove-bg: #f5eeeb;
   --guardian-header-height: 3.5rem;
   --guardian-text-nav-header: #c5d4cc;
@@ -33,7 +34,7 @@ Supportive safety utility — Sage, Ivory, Charcoal
   --guardian-text-inverse: #ffffff;
   --guardian-text-secondary: #5b6b80;
   --guardian-status-connected: #10b981;
-  --guardian-action-destructive: #8b6f63;
+  --guardian-action-destructive: #7a4f45;
   --guardian-action-destructive-bg: #f5eeeb;
 
   /* Bootstrap mapping */
@@ -60,23 +61,23 @@ Supportive safety utility — Sage, Ivory, Charcoal
   --bs-primary-border-subtle: #c5d4cc;
   --bs-success: #4A6B5D;
   --bs-success-rgb: 74, 107, 93;
-  --bs-warning: #b8956a;
-  --bs-warning-rgb: 184, 149, 106;
-  --bs-danger: #8b6f63;
-  --bs-danger-rgb: 139, 111, 99;
-  --bs-info: #5d8272;
-  --bs-info-rgb: 93, 130, 114;
+  --bs-warning: #7a4e14;
+  --bs-warning-rgb: 122, 78, 20;
+  --bs-danger: #7a4f45;
+  --bs-danger-rgb: 122, 79, 69;
+  --bs-info: #2f6a54;
+  --bs-info-rgb: 47, 106, 84;
 
   /* Legacy tokens (used across templates) */
   --accent-cta: #4A6B5D;
   --accent-cta-hover: #3d574c;
   --success-color: #4A6B5D;
   --success-bg: #e8efeb;
-  --warning-color: #b8956a;
+  --warning-color: #7a4e14;
   --warning-bg: #faf6f0;
-  --danger-color: #8b6f63;
+  --danger-color: #7a4f45;
   --danger-bg: #f5eeeb;
-  --info-color: #5d8272;
+  --info-color: #2f6a54;
   --info-bg: #e8efeb;
 }
 
@@ -90,9 +91,18 @@ Supportive safety utility — Sage, Ivory, Charcoal
   --guardian-accent-text: #a8c4b8;
   --guardian-warm-border: #415267;
   --guardian-sage-subtle: #243329;
+  --guardian-attention: #f0c27a;
   --guardian-attention-bg: #2a241c;
+  --guardian-on-attention: #1e293b;
   --guardian-remove-bg: #2a211e;
+  --guardian-action-destructive: #f0b1a6;
   --guardian-action-destructive-bg: #2a211e;
+  --bs-warning: #f0c27a;
+  --bs-warning-rgb: 240, 194, 122;
+  --bs-danger: #f0b1a6;
+  --bs-danger-rgb: 240, 177, 166;
+  --bs-info: #8ecdb8;
+  --bs-info-rgb: 142, 205, 184;
   --bs-body-bg: #141a21;
   --bs-body-bg-rgb: 20, 26, 33;
   --bs-body-color: #f1f5f9;
@@ -102,7 +112,7 @@ Supportive safety utility — Sage, Ivory, Charcoal
   --bs-secondary-color: #a8b7c9;
   --bs-secondary-bg: var(--guardian-surface-muted);
   --bs-secondary-bg-rgb: 41, 54, 68;
-  --bs-border-color: #415267;
+  --bs-border-color: #6b7f94;
   --bs-link-color: #a8c4b8;
   --bs-link-color-rgb: 168, 196, 184;
   --bs-link-hover-color: #d4e8de;
@@ -647,6 +657,12 @@ a.segmented-tab-link.active {
 
 .custom-range:focus {
   outline: none;
+}
+
+.custom-range:focus-visible {
+  outline: 2px solid var(--guardian-sage);
+  outline-offset: 4px;
+  border-radius: 0.25rem;
 }
 
 /* Chrome/Safari Thumb */
@@ -1420,7 +1436,7 @@ body {
 /* Badges */
 .badge.bg-warning {
   background-color: var(--guardian-attention) !important;
-  color: #fff !important;
+  color: var(--guardian-on-attention) !important;
 }
 
 .badge.bg-danger {
@@ -1430,6 +1446,7 @@ body {
 .badge.bg-primary,
 .badge.bg-info {
   background-color: var(--guardian-sage) !important;
+  color: #fff !important;
 }
 
 /* Text utilities */
@@ -1536,6 +1553,12 @@ body {
   max-width: 1400px;
 }
 
+/* Reserve space for the fixed add-to-homescreen banner so it never
+   permanently covers bottom-of-page content or controls. */
+body.guardian-a2hs-visible .app-main > .container-fluid.guardian-page-shell {
+  padding-bottom: calc(24px + var(--guardian-a2hs-height, 0px)) !important;
+}
+
 .guardian-page-header {
   display: flex;
   justify-content: space-between;
@@ -1586,6 +1609,7 @@ body {
   gap: 0.25rem;
   flex-wrap: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
 }
@@ -1620,6 +1644,17 @@ body {
   gap: 0.75rem 1rem;
   min-height: var(--guardian-header-height);
   height: 100%;
+}
+
+.guardian-nav-center,
+#spa-slot-top-nav-center {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.guardian-nav-center > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .guardian-nav-brand {
@@ -2047,10 +2082,11 @@ body {
   gap: 0.15rem;
   font-size: 0.875rem;
   line-height: 1.35;
+  color: var(--bs-body-color);
 }
 
 .guardian-a2hs-banner__text strong {
-  color: var(--guardian-text-primary, #1E293B);
+  color: var(--bs-body-color);
 }
 
 .guardian-a2hs-banner__actions {
@@ -2125,23 +2161,39 @@ body {
   flex-shrink: 0;
   padding: 0.3rem 0.65rem;
   font-size: 0.68rem;
-  max-width: 46%;
+  max-width: 100%;
 }
 
 .guardian-status-pill--subrail .js-blocklist-sync-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 7.5rem;
+  max-width: none;
   display: inline-block;
   vertical-align: bottom;
+}
+
+/* On narrow screens, let the tab rail use the full width and put status below. */
+@media (max-width: 767.98px) {
+  .admin-user-edit-sub-rail__row {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .admin-user-edit-sub-rail__scroll {
+    flex: 1 1 100%;
+  }
+
+  .guardian-status-pill--subrail {
+    margin-top: 0.2rem;
+  }
 }
 
 /* Mobile sub-rail: detached chips (shared track clips when scrolled) */
 .admin-user-edit-tabs--mobile.segmented-control {
   display: inline-flex;
   flex-wrap: nowrap;
-  gap: 0.35rem;
+  gap: 0.3rem;
   width: max-content;
   min-width: min(100%, max-content);
   padding: 0;
@@ -2152,7 +2204,7 @@ body {
 
 .admin-user-edit-tabs--mobile .segmented-tab-btn {
   flex-shrink: 0;
-  padding: 0.5rem 0.85rem;
+  padding: 0.5rem 0.7rem;
   font-size: 0.72rem;
   letter-spacing: 0.04em;
   border: 1px solid var(--bs-border-color);
@@ -2170,8 +2222,8 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-/* Profile settings — prevent top-nav center from overlapping brand/actions */
-@media (min-width: 1200px) {
+/* Profile settings — desktop top-nav tabs only when there is room; sub-rail below xxl */
+@media (min-width: 1400px) {
   body:has(#admin-user-edit-root) .guardian-nav-brand {
     flex: 0 1 auto;
     max-width: min(13rem, 26vw);
@@ -2212,7 +2264,7 @@ body {
   }
 
   body:has(#admin-user-edit-root) .admin-user-edit-top-nav-desktop .js-blocklist-sync-text {
-    max-width: 8rem;
+    max-width: 12rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2221,15 +2273,8 @@ body {
   }
 }
 
-@media (min-width: 1200px) and (max-width: 1399px) {
-  body:has(#admin-user-edit-root) .guardian-nav-segmented-tabs .segmented-tab-btn {
-    padding-inline: 0.7rem;
-    font-size: 0.65rem;
-  }
-}
-
 /* Device detail — match child profile tab UX (desktop top nav, mobile sub-rail) */
-@media (max-width: 1199.98px) {
+@media (max-width: 1399.98px) {
   #spa-slot-top-nav-center .device-detail-top-nav-desktop {
     display: none !important;
   }
@@ -2300,7 +2345,7 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1400px) {
   body:has(#device-detail-root) .guardian-nav-center {
     flex: 1 1 0;
     min-width: 0;
@@ -2325,13 +2370,6 @@ body {
 
   body:has(#device-detail-root) .device-detail-top-nav-desktop .guardian-nav-segmented-tabs::-webkit-scrollbar {
     display: none;
-  }
-}
-
-@media (min-width: 1200px) and (max-width: 1399px) {
-  body:has(#device-detail-root) .device-detail-tabs .segmented-tab-btn {
-    padding-inline: 0.7rem;
-    font-size: 0.65rem;
   }
 }
 
@@ -2394,6 +2432,7 @@ body {
   border: 1px solid var(--bs-border-color, #dee2e6);
 }
 
+.guardian-inspector-sidebar .inspect-section h2.h6,
 .guardian-inspector-sidebar .inspect-section h6 {
   font-size: 0.75rem;
   text-transform: uppercase;
@@ -2430,4 +2469,136 @@ body {
 
 .word-break-all {
   word-break: break-all;
+}
+
+/* Accessibility utilities */
+.guardian-skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 3000;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.5rem;
+  background: var(--guardian-sage);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.guardian-skip-link:focus,
+.guardian-skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--guardian-on-attention);
+  outline-offset: 2px;
+  color: #fff;
+}
+
+.guardian-nav-alert-badge {
+  text-decoration: none;
+}
+
+.notification-toast {
+  visibility: hidden;
+}
+
+.notification-toast.show {
+  visibility: visible;
+}
+
+.btn-xs {
+  min-height: 1.5rem;
+  min-width: 1.5rem;
+}
+
+.visually-hidden-focusable:not(:focus):not(:focus-within) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+button.platform-card {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  width: 100%;
+  text-align: center;
+}
+
+.platform-card:focus-visible {
+  outline: 2px solid var(--guardian-sage);
+  outline-offset: 3px;
+}
+
+#timeline-events-list a:not(.btn):not(.badge) {
+  text-decoration: underline;
+}
+
+@media (max-width: 991.98px) {
+  body:not(.sidebar-open) .app-sidebar {
+    visibility: hidden;
+  }
+
+  body.sidebar-open .app-sidebar {
+    visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Wide top-nav tabs: compact trailing actions and hide secondary nav chrome so all tabs fit */
+@media (min-width: 1400px) {
+  body:has(.guardian-nav-center [role="tablist"]) .guardian-nav-actions > ul > li.d-none.d-xl-flex,
+  body:has(.guardian-nav-center [role="tablist"]) .guardian-nav-alerts {
+    display: none !important;
+  }
+
+  body:has(.guardian-nav-center [role="tablist"]) .guardian-nav-actions > ul > li.d-xl-none:has(> .guardian-nav-alert-badge) {
+    display: list-item !important;
+  }
+
+  body:has(.guardian-nav-center [role="tablist"]) .guardian-nav-actions-menu {
+    display: flex !important;
+  }
+
+  body:has(.guardian-nav-center [role="tablist"]) .guardian-nav-brand #spa-slot-top-nav-left,
+  body:has(.guardian-nav-center [role="tablist"]) .guardian-nav-brand .guardian-nav-workspace-label {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+   LAYOUT SAFEGUARDS — flex shrinking and touch target sizes
+   ========================================================================== */
+
+/* Tailwind-style utility used by rule list wrappers (Bootstrap has no .min-w-0). */
+.min-w-0 {
+  min-width: 0 !important;
+}
+
+/* Touch-friendly checkbox and switch targets inside forms. */
+.guardian-page-shell .form-switch .form-check-input {
+  width: 2.75em;
+  height: 1.5rem;
+}
+
+.admin-user-edit-panes .form-check:not(.form-switch) .form-check-input {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: 0;
 }

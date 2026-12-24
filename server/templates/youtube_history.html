@@ -84,9 +84,10 @@
 <li class="nav-item dropdown guardian-nav-date-filter">
     <button class="btn btn-sm btn-outline-secondary dropdown-toggle guardian-nav-action-btn fw-bold"
         id="dateFilterDropdown" type="button" data-bs-toggle="dropdown" aria-expanded="false"
-        data-bs-auto-close="outside" aria-label="{{ t('pages.youtube_history.select_date_range') }}">
-        <i class="fas fa-calendar-alt text-primary"></i>
+        data-bs-auto-close="outside">
+        <i class="fas fa-calendar-alt text-primary" aria-hidden="true"></i>
         <span class="guardian-nav-date-label" id="current-date-range-label">{{ t('pages.youtube_history.last_7_days') }}</span>
+        <span class="visually-hidden">{{ t('pages.youtube_history.select_date_range') }}</span>
     </button>
     <div class="dropdown-menu dropdown-menu-end p-3 shadow border" style="width: 280px; font-family: inherit; z-index: 1050;">
         <h6 class="dropdown-header px-0 mb-2 fw-bold text-uppercase tracking-wider" style="font-size: 0.7rem; color: var(--bs-secondary-color);">{{ t('pages.youtube_history.select_period') }}</h6>
@@ -100,11 +101,11 @@
         <div class="dropdown-divider"></div>
         <h6 class="dropdown-header px-0 my-2 fw-bold text-uppercase tracking-wider" style="font-size: 0.7rem; color: var(--bs-secondary-color);">{{ t('pages.youtube_history.custom_range') }}</h6>
         <div class="mb-2">
-            <label class="form-label small fw-bold text-secondary mb-1">{{ t('pages.youtube_history.start_date') }}</label>
+            <label for="filter-start-date" class="form-label small fw-bold text-secondary mb-1">{{ t('pages.youtube_history.start_date') }}</label>
             <input type="date" id="filter-start-date" class="form-control form-control-sm">
         </div>
         <div class="mb-3">
-            <label class="form-label small fw-bold text-secondary mb-1">{{ t('pages.youtube_history.end_date') }}</label>
+            <label for="filter-end-date" class="form-label small fw-bold text-secondary mb-1">{{ t('pages.youtube_history.end_date') }}</label>
             <input type="date" id="filter-end-date" class="form-control form-control-sm">
         </div>
         <button id="apply-custom-date" class="btn btn-sm btn-primary w-100 py-1.5 fw-bold">{{ t('pages.youtube_history.apply_custom') }}</button>
@@ -169,7 +170,7 @@
                         <span class="small text-secondary fw-semibold">{{ t('pages.youtube_history.loading_chart') }}</span>
                     </div>
                     <div id="category-chart-wrapper" style="height: 250px; position: relative; display: none;">
-                        <canvas id="chart-youtube-categories"></canvas>
+                        <canvas id="chart-youtube-categories" role="img" aria-label="{{ t('pages.youtube_history.categories_breakdown') }}"></canvas>
                     </div>
                     <div id="category-chart-empty" class="text-center py-5 text-muted small" style="display: none;">
                         {{ t('pages.youtube_history.no_category_data') }}
@@ -188,7 +189,7 @@
                         <span class="small text-secondary fw-semibold">{{ t('pages.youtube_history.loading_channels') }}</span>
                     </div>
                     <div id="channels-chart-wrapper" style="height: 250px; position: relative; display: none;">
-                        <canvas id="chart-youtube-channels"></canvas>
+                        <canvas id="chart-youtube-channels" role="img" aria-label="{{ t('pages.youtube_history.top_channels') }}"></canvas>
                     </div>
                     <div id="channels-chart-empty" class="text-center py-5 text-muted small" style="display: none;">
                         {{ t('pages.youtube_history.no_channels') }}
@@ -210,11 +211,11 @@
                         <div class="flex-grow-1" style="min-width: 200px;">
                             <div class="input-group input-group-sm">
                                 <span class="input-group-text bg-body-secondary border"><i class="fas fa-search"></i></span>
-                                <input type="text" id="youtube-search-input" class="form-control" placeholder="{{ t('pages.youtube_history.search_placeholder') }}">
+                                <input type="search" id="youtube-search-input" class="form-control" placeholder="{{ t('pages.youtube_history.search_placeholder') }}" aria-label="{{ t('pages.youtube_history.search_placeholder') }}">
                             </div>
                         </div>
                         <div style="min-width: 150px;">
-                            <select id="youtube-category-filter" class="form-select form-select-sm">
+                            <select id="youtube-category-filter" class="form-select form-select-sm" aria-label="{{ t('pages.youtube_history.all_categories') }}">
                                 <option value="all">{{ t('pages.youtube_history.all_categories') }}</option>
                             </select>
                         </div>

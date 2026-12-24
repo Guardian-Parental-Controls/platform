@@ -53,19 +53,30 @@
         const tabPanes = document.querySelectorAll('.device-detail-main .tab-pane-custom');
         if (!tabButtons.length || !tabPanes.length) return;
 
+        function prefersReducedMotion() {
+            return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        }
+
         function switchTab(targetId) {
             const activePane = document.querySelector(targetId);
             if (!activePane) return;
             tabPanes.forEach((pane) => pane.classList.add('d-none'));
             activePane.classList.remove('d-none');
             tabButtons.forEach((btn) => {
-                btn.classList.toggle('active', btn.getAttribute('data-tab-target') === targetId);
+                const isActive = btn.getAttribute('data-tab-target') === targetId;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+                btn.tabIndex = isActive ? 0 : -1;
             });
             const activeBtn = Array.from(tabButtons).find(
                 (btn) => btn.getAttribute('data-tab-target') === targetId,
             );
             if (activeBtn && activeBtn.closest('.device-detail-tabs--mobile')) {
-                activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+                activeBtn.scrollIntoView({
+                    inline: 'nearest',
+                    block: 'nearest',
+                    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                });
             }
             window.dispatchEvent(new CustomEvent('guardian:tab-shown', {
                 detail: { targetId },
@@ -81,7 +92,28 @@
             btn.addEventListener('click', () => {
                 const targetId = btn.getAttribute('data-tab-target');
                 const slug = Object.entries(TAB_ALIASES).find(([, id]) => id === targetId)?.[0] || 'overview';
-                window.location.hash = slug;
+                if (window.location.hash === `#${slug}`) {
+                    switchTab(targetId);
+                } else {
+                    window.location.hash = slug;
+                }
+            }, { signal });
+
+            btn.addEventListener('keydown', (event) => {
+                const key = event.key;
+                if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+                const list = Array.from(btn.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
+                if (!list.length) return;
+                const current = list.indexOf(btn);
+                let nextIndex = current;
+                if (key === 'ArrowRight') nextIndex = (current + 1) % list.length;
+                else if (key === 'ArrowLeft') nextIndex = (current - 1 + list.length) % list.length;
+                else if (key === 'Home') nextIndex = 0;
+                else if (key === 'End') nextIndex = list.length - 1;
+                event.preventDefault();
+                const nextBtn = list[nextIndex];
+                nextBtn.focus();
+                nextBtn.click();
             }, { signal });
         });
 

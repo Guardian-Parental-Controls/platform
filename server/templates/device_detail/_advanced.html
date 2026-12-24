@@ -1,4 +1,4 @@
-    <div id="advanced-tab" class="tab-pane-custom d-none">
+    <div id="advanced-tab" class="tab-pane-custom d-none" role="tabpanel" aria-labelledby="device-tab-advanced" tabindex="0">
         <div class="row g-4">
             <div class="col-12 col-lg-4 order-lg-last">
 {% if device.status == 'approved' %}
@@ -195,16 +195,16 @@ adb reboot</pre>
                         <!-- Toolbar -->
                         <div class="d-flex gap-2 mb-3 flex-wrap align-items-center justify-content-between">
                             <div class="d-flex gap-2 flex-wrap flex-grow-1">
-                                <input type="text" id="alert-search-input" class="form-control form-control-sm"
-                                    placeholder="{{ t('tpl.device_detail.advanced.search_events_details') }}" style="max-width: 250px;">
-                                <select id="alert-type-filter" class="form-select form-select-sm" style="max-width: 180px;">
+                                <input type="search" id="alert-search-input" class="form-control form-control-sm"
+                                    placeholder="{{ t('tpl.device_detail.advanced.search_events_details') }}" aria-label="{{ t('tpl.device_detail.advanced.search_events_details') }}" style="max-width: 250px;">
+                                <select id="alert-type-filter" class="form-select form-select-sm" aria-label="{{ t('tpl.device_detail.advanced.all_event_types') }}" style="max-width: 180px;">
                                     <option value="">{{ t('tpl.device_detail.advanced.all_event_types') }}</option>
                                 </select>
-                                <select id="alert-sort-by" class="form-select form-select-sm" style="max-width: 140px;">
+                                <select id="alert-sort-by" class="form-select form-select-sm" aria-label="{{ t('tpl.device_detail.advanced.sort_by_date') }}" style="max-width: 140px;">
                                     <option value="date">{{ t('tpl.device_detail.advanced.sort_by_date') }}</option>
                                     <option value="type">{{ t('tpl.device_detail.advanced.sort_by_type') }}</option>
                                 </select>
-                                <select id="alert-sort-dir" class="form-select form-select-sm" style="max-width: 100px;">
+                                <select id="alert-sort-dir" class="form-select form-select-sm" aria-label="{{ t('tpl.device_detail.advanced.sort_by_date') }}" style="max-width: 100px;">
                                     <option value="desc">Desc</option>
                                     <option value="asc">Asc</option>
                                 </select>

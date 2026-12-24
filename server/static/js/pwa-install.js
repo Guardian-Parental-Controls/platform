@@ -8,6 +8,39 @@
     const DISMISS_DAYS = 7;
 
     let deferredPrompt = null;
+    let bannerResizeObserver = null;
+
+    function updateBannerOffset(banner) {
+        const root = document.documentElement;
+        const body = document.body;
+        if (!banner || banner.hidden) {
+            root.style.removeProperty('--guardian-a2hs-height');
+            if (body) {
+                body.classList.remove('guardian-a2hs-visible');
+            }
+            return;
+        }
+        const height = Math.ceil(banner.getBoundingClientRect().height);
+        root.style.setProperty('--guardian-a2hs-height', `${height}px`);
+        if (body) {
+            body.classList.add('guardian-a2hs-visible');
+        }
+    }
+
+    function observeBannerSize(banner) {
+        if (typeof ResizeObserver !== 'function' || !banner) {
+            return;
+        }
+        if (!bannerResizeObserver) {
+            bannerResizeObserver = new ResizeObserver(() => {
+                const current = document.getElementById('guardian-a2hs-banner');
+                if (current && !current.hidden) {
+                    updateBannerOffset(current);
+                }
+            });
+        }
+        bannerResizeObserver.observe(banner);
+    }
 
     function isStandalone() {
         return window.matchMedia('(display-mode: standalone)').matches
@@ -45,6 +78,7 @@
         const banner = document.getElementById('guardian-a2hs-banner');
         if (banner) {
             banner.hidden = true;
+            updateBannerOffset(banner);
         }
     }
 
@@ -81,6 +115,8 @@
         }
 
         banner.hidden = false;
+        updateBannerOffset(banner);
+        observeBannerSize(banner);
     }
 
     function registerServiceWorker() {
@@ -145,5 +181,12 @@
     window.addEventListener('appinstalled', () => {
         deferredPrompt = null;
         hideBanner();
+    });
+
+    window.addEventListener('resize', () => {
+        const banner = document.getElementById('guardian-a2hs-banner');
+        if (banner && !banner.hidden) {
+            updateBannerOffset(banner);
+        }
     });
 })();

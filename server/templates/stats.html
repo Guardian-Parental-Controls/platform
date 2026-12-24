@@ -193,7 +193,7 @@
     <!-- Daily usage trend chart -->
     <div class="card shadow-sm border mb-4">
         <div class="card-header py-3 bg-body-secondary guardian-trend-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <h6 class="mb-0 fw-bold text-body">{{ t('pages.stats.daily_trend') }}</h6>
+            <h2 class="h6 mb-0 fw-bold text-body">{{ t('pages.stats.daily_trend') }}</h2>
             {% set date_filter_i18n_prefix = 'pages.stats' %}
             {% include '_period_filter_dropdown.html' %}
         </div>
@@ -203,7 +203,7 @@
                 <span class="small text-secondary fw-semibold">{{ t('pages.stats.loading_chart') }}</span>
             </div>
             <div id="chart-wrapper" style="height: 280px; position: relative;">
-                <canvas id="chart-daily-trend"></canvas>
+                <canvas id="chart-daily-trend" role="img" aria-label="{{ t('pages.stats.daily_trend') }}"></canvas>
             </div>
         </div>
     </div>
@@ -211,7 +211,7 @@
     <!-- Per-Application Usage Card -->
     <div id="app-usage-card" class="card shadow-sm border mb-4">
         <div class="card-header py-3 bg-body-secondary">
-            <h5 class="mb-0 fw-bold">{{ t('pages.stats.per_app_usage') }}</h5>
+            <h2 class="h5 mb-0 fw-bold">{{ t('pages.stats.per_app_usage') }}</h2>
             <span class="text-secondary small fw-medium">{{ t('pages.stats.per_app_lead') }}</span>
         </div>
         <div class="card-body">
@@ -223,7 +223,7 @@
                 <!-- Left Column: Doughnut Chart -->
                 <div class="col-12 col-md-5 d-flex justify-content-center">
                     <div style="width: 100%; max-width: 250px; height: 250px; position: relative;">
-                        <canvas id="chart-app-usage"></canvas>
+                        <canvas id="chart-app-usage" role="img" aria-label="{{ t('pages.stats.per_app_usage') }}"></canvas>
                     </div>
                 </div>
                 <!-- Right Column: List and search -->
@@ -231,17 +231,17 @@
                     <div class="d-flex mb-3">
                         <div class="input-group input-group-sm">
                             <span class="input-group-text bg-body-secondary border"><i class="fas fa-search"></i></span>
-                            <input type="text" id="app-search-input" class="form-control" placeholder="{{ t('pages.stats.search_apps') }}">
+                            <input type="search" id="app-search-input" class="form-control" placeholder="{{ t('pages.stats.search_apps') }}" aria-label="{{ t('pages.stats.search_apps') }}">
                         </div>
                     </div>
                     <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
                         <table class="table table-hover align-middle small mb-0">
                             <thead class="sticky-top" style="background-color: var(--bs-secondary-bg); z-index: 2;">
                                 <tr>
-                                    <th style="width: 8%;"></th>
-                                    <th style="width: 47%;">{{ t('pages.stats.col_application') }}</th>
-                                    <th style="width: 25%;">{{ t('pages.stats.col_platform') }}</th>
-                                    <th style="width: 20%;" class="text-end">{{ t('pages.stats.col_time_spent') }}</th>
+                                    <th scope="col" style="width: 8%;"><span class="visually-hidden">App icon</span></th>
+                                    <th scope="col" style="width: 47%;">{{ t('pages.stats.col_application') }}</th>
+                                    <th scope="col" style="width: 25%;">{{ t('pages.stats.col_platform') }}</th>
+                                    <th scope="col" style="width: 20%;" class="text-end">{{ t('pages.stats.col_time_spent') }}</th>
                                 </tr>
                             </thead>
                             <tbody id="app-usage-tbody">
@@ -261,7 +261,7 @@
     <div class="card shadow-sm border mb-4">
         <div class="card-header py-3 bg-body-secondary d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div>
-                <h5 class="mb-0 fw-bold">{{ t('pages.stats.activity_feed') }}</h5>
+                <h2 class="h5 mb-0 fw-bold">{{ t('pages.stats.activity_feed') }}</h2>
                 <span class="text-secondary small fw-medium">{{ t('pages.stats.activity_feed_lead') }}</span>
             </div>
             <div id="timeline-summary-stats">
@@ -272,8 +272,8 @@
             <!-- Timeline toolbar -->
             <div class="d-flex gap-2 mb-4 flex-wrap align-items-center justify-content-between border-bottom pb-3">
                 <div class="d-flex gap-2 flex-wrap flex-grow-1">
-                    <input type="text" id="timeline-search-input" class="form-control form-control-sm" placeholder="{{ t('pages.stats.search_activities') }}" style="max-width: 250px;">
-                    <select id="timeline-category-filter" class="form-select form-select-sm" style="max-width: 200px;">
+                    <input type="search" id="timeline-search-input" class="form-control form-control-sm" placeholder="{{ t('pages.stats.search_activities') }}" aria-label="{{ t('pages.stats.search_activities') }}" style="max-width: 250px;">
+                    <select id="timeline-category-filter" class="form-select form-select-sm" aria-label="{{ t('pages.stats.filter_all') }}" style="max-width: 200px;">
                         <option value="all">{{ t('pages.stats.filter_all') }}</option>
                         <option value="alerts">{{ t('pages.stats.filter_alerts') }}</option>
                         <option value="commands">{{ t('pages.stats.filter_commands') }}</option>

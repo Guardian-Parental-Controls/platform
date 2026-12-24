@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
     <title>{{ t('tpl.onboarding.welcome_to_guardian_setup_your') }}</title>
     
     <!-- Bootstrap 5.3 & AdminLTE 4 & FontAwesome 6 -->
@@ -58,8 +59,8 @@
 <body class="bg-body-tertiary">
     <div class="onboarding-box">
         <div class="text-center mb-4">
-            <i class="fas fa-shield-alt brand-icon-shield"></i>
-            <h3 class="fw-bold mb-1">Setup Your Account</h3>
+            <i class="fas fa-shield-alt brand-icon-shield" aria-hidden="true"></i>
+            <h1 class="h3 fw-bold mb-1">Setup Your Account</h1>
             <span class="text-secondary small fw-bold text-uppercase tracking-wider" style="font-size: 0.75rem; letter-spacing: 0.05em;">Welcome to Guardian Parental Control</span>
         </div>
 
@@ -71,7 +72,7 @@
                     {% if messages %}
                         {% for category, message in messages %}
                             <div class="alert alert-{{ 'danger' if category == 'error' or category == 'danger' else 'warning' if category == 'warning' else 'success' }} alert-dismissible fade show small" role="alert">
-                                <i class="fas {% if category == 'success' %}fa-check-circle{% elif category == 'warning' %}fa-exclamation-triangle{% else %}fa-times-circle{% endif %} me-1"></i>
+                                <i class="fas {% if category == 'success' %}fa-check-circle{% elif category == 'warning' %}fa-exclamation-triangle{% else %}fa-times-circle{% endif %} me-1" aria-hidden="true"></i>
                                 {{ message }}
                                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                             </div>

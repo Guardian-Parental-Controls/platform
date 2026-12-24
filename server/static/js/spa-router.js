@@ -251,12 +251,19 @@
             return;
         }
 
+        // Execute via a real script element so top-level function declarations attach
+        // to window (fragment templates rely on global handlers such as
+        // `approveRequest` and `unenrollDevice` referenced by inline attributes).
+        // The block wrapper keeps top-level const/let scoped per navigation so
+        // revisiting a page never throws "Identifier has already been declared".
+        const scriptEl = document.createElement('script');
+        scriptEl.textContent = `{\n${code}\n}`;
         try {
-            // Run in a fresh function scope on every navigation (avoids const redeclaration).
-            const runner = new Function(code);
-            runner();
+            document.body.appendChild(scriptEl);
         } catch (err) {
             console.error('GuardianSPA fragment script failed:', err);
+        } finally {
+            scriptEl.remove();
         }
     }
 
@@ -326,6 +333,7 @@
             document.title = parsed.title;
         }
 
+        const previousPath = currentPath;
         currentPath = path;
         updateSidebarActive(path);
 
@@ -335,12 +343,46 @@
         }
 
         if (options.pushState !== false) {
-            const hash = options.preserveHash === false ? '' : (window.location.hash || '');
+            const isSamePath = previousPath === path;
+            const hash = options.preserveHash === false
+                ? ''
+                : (options.preserveHash === true || isSamePath ? (window.location.hash || '') : '');
             history.pushState({ spaPath: path }, parsed.title || document.title, path + (options.search || window.location.search) + hash);
         }
 
         window.scrollTo(0, 0);
+
+        if (options.focus === true) {
+            const heading = mainEl.querySelector('h1') || mainEl.querySelector('h2');
+            const focusTarget = heading || mainEl.querySelector('#spa-loading') || document.getElementById('main-content');
+            if (focusTarget) {
+                if (!focusTarget.hasAttribute('tabindex')) {
+                    focusTarget.setAttribute('tabindex', '-1');
+                }
+                focusTarget.focus({ preventScroll: true });
+            }
+            announceRoute(parsed.title || (heading && heading.textContent.trim()) || document.title);
+        }
+
         dispatchPageReady(path);
+    }
+
+    function announceRoute(message) {
+        if (!message) return;
+        let announcer = document.getElementById('spa-route-announcer');
+        if (!announcer) {
+            announcer = document.createElement('div');
+            announcer.id = 'spa-route-announcer';
+            announcer.className = 'visually-hidden';
+            announcer.setAttribute('role', 'status');
+            announcer.setAttribute('aria-live', 'polite');
+            announcer.setAttribute('aria-atomic', 'true');
+            document.body.appendChild(announcer);
+        }
+        announcer.textContent = '';
+        window.setTimeout(() => {
+            announcer.textContent = message;
+        }, 50);
     }
 
     function updateSidebarActive(path) {
@@ -350,6 +392,11 @@
                 || (navPath !== '/dashboard' && path.startsWith(navPath + '/'))
                 || (navPath === '/admin/users' && path === '/admin');
             link.classList.toggle('active', isActive);
+            if (isActive && !link.classList.contains('brand-link')) {
+                link.setAttribute('aria-current', 'page');
+            } else {
+                link.removeAttribute('aria-current');
+            }
         });
     }
 
@@ -384,7 +431,7 @@
             return;
         }
 
-        renderFragment(html, path, { pushState, search });
+        renderFragment(html, path, { pushState, search, focus: true });
     }
 
     function handleClick(event) {
@@ -430,7 +477,7 @@
     });
 
     captureNavDefaults();
-    history.replaceState({ spaPath: currentPath }, document.title, window.location.pathname + window.location.search);
+    history.replaceState({ spaPath: currentPath }, document.title, window.location.pathname + window.location.search + window.location.hash);
     updateSidebarActive(currentPath);
 
     const initialFragmentTemplate = document.getElementById('spa-initial-fragment');

@@ -9,11 +9,11 @@
 
 .guardian-metric-label {
   display: block;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--guardian-text-nav-header);
+  color: var(--bs-secondary-color);
   margin-bottom: 0.35rem;
 }
 
@@ -47,11 +47,11 @@
 }
 
 .guardian-wizard-section-title {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--guardian-text-nav-header);
+  color: var(--bs-secondary-color);
   margin-bottom: 0.75rem;
 }
 
@@ -193,8 +193,8 @@
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 0;
   border-radius: 50%;
   background: #fff;
