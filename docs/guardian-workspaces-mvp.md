@@ -57,23 +57,33 @@ Default product choices used for the MVP:
 The following remain outside the implemented scope and must not be claimed as
 delivered:
 
-- **No dedicated-UID isolation or kernel/VM separation.** The local supervisor
-  (`platform/supervisor/`) runs a pinned local image with rootless Podman,
-  `--pull=never`, read-only rootfs, dropped capabilities, `no-new-privileges`,
-  resource limits and `--network=none`. Workspaces still share the supervisor
-  host UID. Disk usage and session limits are enforced on each polling cycle,
-  not by a kernel quota or timer.
-- **No OS-level network redirection.** The workspace gateway, package gate,
-  review runner, image pipeline, transfer mediary and child viewer exist as
-  separate local components, but containers still run with `--network=none`.
-  Host firewall/network namespace/DNS wiring from a workspace to the gateway is
-  not implemented. Gateway policy sync and audit forwarding are wired into the
-  supervisor for configured loopback gateways.
-- **No real VM/KVM, Hyper-V or WSL2 runtime.** `security-lab` remains an image
-  profile reference requiring a VM runtime; the container supervisor rejects
-  it. The review runner and image builder use disposable rootless containers,
-  not VM isolation. No desktop guest image, GPU/USB research profile or
-  Windows supervisor implementation is provided.
+- **Shared-UID container prototype and polling limits.** The local container
+  supervisor (`platform/supervisor/`) runs a pinned local image with rootless
+  Podman, `--pull=never`, read-only rootfs, dropped capabilities,
+  `no-new-privileges`, `seccomp=default`, resource limits and `--network=none`.
+  Container workspaces still share the supervisor host UID. Disk usage and
+  session limits are enforced on each polling cycle, not by a kernel quota or
+  systemd scope timer; dedicated per-workspace host identities are not yet
+  implemented.
+- **OS network namespace enforcement exists but container routing is not
+  wired end to end.** `platform/net_enforce` creates a rootless user+network
+  namespace with default-drop nftables rules (loopback, established traffic,
+  allowed gateway TCP ports and DNS only), attaches `pasta` and maps host
+  loopback to `10.0.2.2`. The supervisor can prepare and clean this namespace,
+  but rootless Podman 6.2.1 on this host cannot join the sibling namespace
+  path (`--network=ns:/proc/<pid>/ns/net` fails with permission denied). The
+  supervisor fails closed instead of falling back to host networking;
+  containers remain on `--network=none` in that situation. Gateway policy sync
+  and audit forwarding remain wired for configured loopback gateways.
+- **VM/KVM runtime exists; desktop guest and executed Windows runtime do not.**
+  `platform/vm_runtime` provides a KVM/QEMU lifecycle adapter (tested with a
+  real blank qcow2 disk: running → paused → running → stopped → removed) and
+  the supervisor accepts `security-lab` only with a signed VM image catalogue
+  (`guardian-workspace-vm-image-catalogue-v1`). No desktop guest image, 9p
+  service units, GPU/USB research profile or VNC-authenticated display exists.
+  `platform/windows_supervisor` provides WSL2/Hyper-V runtime adapters and
+  reconciliation with fake-runner tests on Linux only; no actual Windows host
+  execution has been verified.
 - **No production package feeds or scanners.** The package gate has pluggable
   scanner/feed seams with fail-closed defaults and only a deterministic local
   feed fixture; there is no bundled malware/vulnerability feed, TUF metadata,
@@ -574,10 +584,14 @@ Two real host-compatibility bugs were found and fixed during this exercise:
   and failed with `Permission denied` on enforcing SELinux hosts; tests now
   assert the label option.
 
-Not covered by this live run: printing to the gateway from inside the actual
-workspace container (containers still use `--network=none`; gateway policy and
-audit sync are tested over live loopback sockets), KVM/VM profiles, a real
-desktop guest image, real malware scanners/advisory feeds, and Windows.
+Not covered by this historical live run: printing to the gateway from inside
+the actual workspace container (containers still use `--network=none`;
+gateway policy and audit sync are tested over live loopback sockets), KVM/VM
+desktop profiles, a real desktop guest image, real malware scanners/advisory
+feeds, and Windows execution. Subsequent component tests cover the KVM/QEMU
+blank-disk lifecycle, real rootless nftables/pasta namespace enforcement, the
+review worker, and Windows fake-runner logic, but not a live Windows host or
+desktop guest.
 
 ## Child and parent experience increment
 
@@ -598,9 +612,10 @@ The following experience features are implemented on the same branch:
   environment image is recreated and there is no off-device encrypted copy.
 - **Security lab provisioning:** the `security-lab` profile has an explicit
   confirmation flow and creates a lab record with synthetic,
-  non-routable practice targets and an audit event. The supervisor still
-  deliberately rejects this VM-only profile until an isolated KVM/VM runtime
-  exists; the control-plane UI states this limitation.
+  non-routable practice targets and an audit event. The supervisor now accepts
+  this profile when configured with a signed VM image catalogue and the KVM/QEMU
+  runtime; the lab VM runs with `-nic none`. No desktop guest image or 9p
+  service units are supplied yet.
 - **Display session and viewer transport:** parent API/UI issues one-time
   `gws_dsp_` tokens; the supervisor API activates them once; the local viewer
   exchanges a token for a loopback WebSocket-to-RFB(VNC) bridge to a configured
@@ -623,15 +638,52 @@ The following experience features are implemented on the same branch:
 - **Images (`platform/images`)** — signed OCI guest bundle packaging/verification/load (`package`, `verify-bundle`, `load-bundle`) with safe OCI archive parsing, canonical Ed25519 manifest and rootless `podman load` digest verification; strict desktop pipeline/staging with curated `starter-desktop` and `security-lab-desktop` recipes, offline staged package artifact validation, fixed `--pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges` builds and deterministic dry-run plans. Curated recipes contain illustrative placeholder base/package digests and must be replaced with verified real payloads; no real desktop image was built or pushed, no VM lab builder is included, and runtime desktop/RFB session orchestration remains host work.
 - **Verification** — package_gate 82 passed, images 103 passed, registry_mirror 76 passed; supervisor 74, viewer 83 and server workspace 388 passed alongside them. These suites use injected/fake scanners, local TUF fixtures, fake Podman runners and loopback fake registries; no live external feed, malware daemon, registry or desktop image is bundled.
 
+## Containment, network enforcement, Windows runtime and review pipeline increment
+
+- **VM/KVM runtime (`platform/vm_runtime`, 45 tests):** rootless QMP-controlled
+  QEMU/KVM adapter with per-VM qcow2 overlays, fixed argv, no network device,
+  loopback-only optional VNC, safe state/PID handling and lifecycle methods.
+  Tests include a real QEMU/KVM blank-qcow2 lifecycle on this host. The
+  supervisor adds a signed VM image catalogue (`guardian-workspace-vm-image-catalogue-v1`,
+  `vm_catalogue` keygen/sign CLI) and selects `kvm-vm` for `security-lab` while
+  preserving the rootless Podman path for `starter`; limits, snapshots,
+  backups, crash recovery, audit and gateway sync run across both runtimes.
+- **Network enforcement (`platform/net_enforce`, 46 tests):** rootless
+  user+network namespace + nftables + pasta enforcer verified on this host:
+  default drop, loopback, established traffic, configured gateway TCP ports and
+  DNS only; host loopback is mapped to `10.0.2.2`. Supervisor integration
+  prepares/cleans namespaces and fails closed when Podman cannot join them.
+  Container traffic routing through the gateway remains unverified on rootless
+  Podman 6.2.1 because namespace join is denied; no host-network fallback.
+- **Windows supervisor (`platform/windows_supervisor`, 51 tests):** WSL2 and
+  Hyper-V runtime adapters with fixed argv guards, signed local image catalogue,
+  signed bootstrap verification, SQLite audit queue/batches, storage layout,
+  limits, reconciliation and Hyper-V PowerShell `-File` control script. Tested
+  with fake runners on Linux only; actual Windows/Hyper-V/WSL2 execution is not
+  verified, WSL2 still shares its distro capabilities, and Hyper-V project
+  sharing/network adapters are intentionally disabled.
+- **Review pipeline:** supervisor API stores bounded dynamic-analysis evidence
+  from the review runner under `review.dynamic_analysis`, records an audit event
+  and displays advisory-only evidence in the parent UI; the review worker
+  (`guardian-review-worker`, 108 review_runner tests) submits analysis from a
+  local source directory. The disposable runner remains a rootless container
+  prototype (not VM/sinkhole) and analysis never changes review outcomes.
+- **Verification:** server workspace suites 403 passed; supervisor 99;
+  vm_runtime 45; net_enforce 46; windows_supervisor 51; review_runner 108;
+  images 103; viewer 83; transfer 28; gateway 177; package_gate 82;
+  registry_mirror 76; release check static checks pass with 57 required paths
+  and 120 py_compile modules.
+
 ## Next steps toward real workspaces
 
-The supply-chain components now provide the protocol, verification and packaging foundations. The remaining increments before real family deployment are:
+The protocol, verification, packaging, VM/KVM and network-namespace foundations are present. Remaining gaps before real family deployment:
 
-- dedicated per-workspace host identities, kernel/cgroup quotas and enforced session timers;
-- OS-level network namespace/firewall/DNS wiring from workspace containers to the gateway, package gate, registry mirror and configured apt/package clients (containers still use `--network=none`);
+- dedicated per-workspace host identities, kernel/cgroup quotas and systemd scope timers;
+- making rootless Podman join the net_enforce namespace (or a verified nsenter/VM wrapper) so container traffic actually reaches only the gateway/package mirror; the current path fails closed;
 - operational deployment of a live Guardian-signed TUF feed, clamd/YARA services, Debian OpenPGP Release verification and RPM/dnf support;
-- building an actual curated desktop guest image from real verified pinned bases/packages, then orchestrating the desktop/RFB session and a VM/KVM security-lab runtime;
-- Windows supervisor/runtime (Hyper-V or hardened WSL2) and host deployment packaging.
+- building an actual curated desktop guest image with 9p/RFB service units from real verified pinned bases/packages, and running it through the KVM security-lab runtime;
+- executing and validating the Windows supervisor on an actual Windows host (Hyper-V or hardened WSL2);
+- independent security review and a controlled family pilot.
 
 ## Supervisor hardening and pilot/assurance groundwork
 
@@ -640,4 +692,4 @@ The supply-chain components now provide the protocol, verification and packaging
 - **Operations and pilot groundwork:** `docs/guardian-workspaces-operations.md` documents deployment, backup/restore, upgrade/rollback, incident and support procedures; `docs/guardian-workspaces-pilot.md` defines staged pilot gates, consent/privacy, metrics, stop conditions and escalation.
 - **Release check:** `server/scripts/workspace_release_check.py` verifies boundary-invariant agreement between server and supervisor, migration head, fixed runtime flags, required component surfaces, py_compile and translation presence, with optional full component/workspace pytest execution.
 
-These are groundwork for pilot and assurance; they do not substitute for an independent security review, dedicated per-workspace identities, host-level network enforcement, VM isolation, or Windows support.
+These are groundwork for pilot and assurance; they do not substitute for an independent security review, verified Windows host execution, dedicated per-workspace host identities/quota timers, or an end-to-end Podman-to-net_enforce network path (Podman namespace join currently fails closed).

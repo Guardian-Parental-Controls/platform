@@ -62,6 +62,17 @@ def build_parser():
     parser.add_argument('--images-file', help='Signed local image catalogue JSON.')
     parser.add_argument('--image-trusted-keys', help='Trusted Ed25519 catalogue key map JSON.')
     parser.add_argument('--control-trusted-keys', help='Trusted control-plane Ed25519 bootstrap signing keys JSON.')
+    parser.add_argument('--vm-images-file', help='Signed local VM base-image catalogue JSON.')
+    parser.add_argument('--vm-image-trusted-keys', help='Trusted Ed25519 VM catalogue key map JSON.')
+    parser.add_argument('--qemu', help='Absolute path to qemu-system-x86_64.')
+    parser.add_argument('--qemu-img', help='Absolute path to qemu-img.')
+    parser.add_argument('--vm-display-port', type=int, help='Optional loopback VNC display port (1-65535).')
+    parser.add_argument('--net-enforce', action='store_true', default=None,
+                        help='Enable rootless per-workspace network namespace/nftables/pasta enforcement.')
+    parser.add_argument('--net-gateway-ports', help='Comma-separated allowed gateway TCP ports when network enforcement is enabled.')
+    parser.add_argument('--net-gateway-host', help='Gateway IPv4 address inside the workspace namespace (default 10.0.2.2).')
+    parser.add_argument('--net-dns-servers', help='Comma-separated IPv4 DNS servers allowed in the workspace namespace.')
+    parser.add_argument('--net-enforce-state-dir', help='Private directory for network namespace state (default state_dir/net_enforce).')
     parser.add_argument('--gateway-admin-url', help='Loopback workspace gateway admin URL.')
     parser.add_argument('--gateway-admin-token-file', help='Path to mode-0600 gateway admin token file.')
     parser.add_argument('--podman', help='Absolute path to Podman.')
@@ -88,6 +99,16 @@ def main(argv=None):
             control_trusted_keys_file=args.control_trusted_keys,
             gateway_admin_url=args.gateway_admin_url,
             gateway_admin_token_file=args.gateway_admin_token_file,
+            vm_images_file=args.vm_images_file,
+            vm_image_trusted_keys_file=args.vm_image_trusted_keys,
+            qemu_path=args.qemu,
+            qemu_img_path=args.qemu_img,
+            vm_display_port=args.vm_display_port,
+            net_enforce_enabled=args.net_enforce,
+            net_gateway_ports=args.net_gateway_ports,
+            net_gateway_host=args.net_gateway_host,
+            net_dns_servers=args.net_dns_servers,
+            net_enforce_state_dir=args.net_enforce_state_dir,
             env=dict(os.environ, **{
                 key: value for key, value in {
                     'GUARDIAN_SUPERVISOR_PODMAN': args.podman,

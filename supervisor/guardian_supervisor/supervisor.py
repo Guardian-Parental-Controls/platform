@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import time
+from pathlib import Path
 
+from ._siblings import ensure_sibling_packages
 from .api import WorkspaceApiClient
 from .audit import LocalAuditStore
 from .errors import (  # noqa: F401  (ApiError used by callers/tests)
@@ -23,7 +25,7 @@ from .gateway import (
     gateway_policy_changed,
 )
 from .images import ImageCatalogue
-from .runtime import PodmanRuntime, WorkspaceSpec
+from .runtime import PodmanRuntime, WorkspaceSpec, validate_network_namespace
 from .security import canonical_json, load_control_trusted_keys, verify_signature
 from .security import (
     isoformat_z,
@@ -35,6 +37,7 @@ from .security import (
 )
 from .snapshots import SnapshotError, SnapshotStore
 from .storage import WorkspacePaths, quota_bytes
+from .vm_images import VMImageCatalogue, VM_PROFILES
 
 # The local supervisor independently refuses to run if the control plane's
 # declared boundary is weakened. This is deliberately a duplicate of the
@@ -81,9 +84,47 @@ BACKUP_ACTIONS_DONE = 'backup_actions_done'
 DEFAULT_BACKUP_POLICY = {'enabled': False, 'interval_minutes': 60, 'keep': 3}
 
 
+class _RuntimeAdapter:
+    """Normalize VM/network runtime failures into supervisor error types."""
+
+    def __init__(self, runtime, kind):
+        self._runtime = runtime
+        self.kind = kind
+
+    def _call(self, method, *args, **kwargs):
+        try:
+            return getattr(self._runtime, method)(*args, **kwargs)
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - localized runtime boundary
+            message = str(exc) or f'{self.kind} operation failed.'
+            if type(exc).__name__ == 'BoundaryError':
+                raise BoundaryError(message) from exc
+            raise RuntimeFailure(message) from exc
+
+    def status(self, public_id):
+        return self._call('status', public_id)
+
+    def launch(self, spec):
+        return self._call('launch', spec)
+
+    def pause(self, public_id):
+        return self._call('pause', public_id)
+
+    def unpause(self, public_id):
+        return self._call('unpause', public_id)
+
+    def stop(self, public_id):
+        return self._call('stop', public_id)
+
+    def remove(self, public_id, *, missing_ok=False):
+        return self._call('remove', public_id, missing_ok=missing_ok)
+
+
 class WorkspaceSupervisor:
     def __init__(self, config, *, api=None, runtime=None, store=None, paths=None,
-                 images=None, snapshots=None, gateway=None, clock=None, sleeper=None):
+                 images=None, snapshots=None, gateway=None, clock=None, sleeper=None,
+                 vm_runtime=None, vm_images=None, net_enforcer=None):
         self.config = config
         self.log = logging.getLogger('guardian_supervisor')
         self.api = api or WorkspaceApiClient(
@@ -95,6 +136,42 @@ class WorkspaceSupervisor:
         self.images = images or ImageCatalogue.load(
             config.images_file, config.image_trusted_keys_file,
         )
+        if vm_images is not None:
+            self.vm_images = vm_images
+        elif config.vm_images_file is not None:
+            self.vm_images = VMImageCatalogue.load(
+                config.vm_images_file, config.vm_image_trusted_keys_file,
+            )
+        else:
+            self.vm_images = VMImageCatalogue({})
+        self.vm_runtime = vm_runtime
+        self._vm_runtime_error = None
+        if vm_runtime is None and config.vm_images_file is not None:
+            try:
+                ensure_sibling_packages()
+                from guardian_vm_runtime import VMRuntime
+                self.vm_runtime = VMRuntime(
+                    qemu_path=config.qemu_path,
+                    qemu_img_path=config.qemu_img_path,
+                    state_dir=config.state_dir / 'vm_runtime',
+                )
+            except Exception as exc:  # noqa: BLE001 - held until a VM profile is requested
+                self._vm_runtime_error = str(exc) or type(exc).__name__
+        self.net_enforcer = net_enforcer
+        self._net_enforcer_error = None
+        if net_enforcer is None and getattr(config, 'net_enforce_enabled', False):
+            try:
+                ensure_sibling_packages()
+                from guardian_net_enforce import NetEnforceConfig, NetworkEnforcer
+                net_state_dir = config.net_enforce_state_dir or (config.state_dir / 'net_enforce')
+                self.net_enforcer = NetworkEnforcer(NetEnforceConfig(
+                    state_dir=net_state_dir,
+                    gateway_ports=config.net_gateway_ports,
+                    gateway_host=config.net_gateway_host,
+                    dns_servers=config.net_dns_servers,
+                ))
+            except Exception as exc:  # noqa: BLE001 - fail closed when a launch is attempted
+                self._net_enforcer_error = str(exc) or type(exc).__name__
         self.snapshots = snapshots or SnapshotStore(config.state_dir)
         if gateway is None and getattr(config, 'gateway_admin_url', ''):
             gateway = GatewayAdminClient(config.gateway_admin_url, config.gateway_admin_token)
@@ -190,6 +267,7 @@ class WorkspaceSupervisor:
         workspace = bootstrap.get('workspace')
         if not isinstance(workspace, dict) or workspace.get('public_id') != self.public_id:
             raise BoundaryError('Control plane returned state for a different workspace.')
+        self._validate_profile_runtime(bootstrap)
         self._backup_policy(bootstrap)
         self._backup_actions(bootstrap)
 
@@ -275,17 +353,100 @@ class WorkspaceSupervisor:
             actor='supervisor',
             outcome=outcome,
             target=self.public_id,
-            rule_id='rootless-podman',
+            rule_id='kvm-vm' if self._profile_is_vm(bootstrap.get('profile') or {}) else 'rootless-podman',
             policy_version=bootstrap.get('policy_version'),
             data=payload,
             occurred_at=utc_now(),
         )
 
+    # -------------------------------------------------------------- profiles
+
+    @staticmethod
+    def _profile_is_vm(profile):
+        if not isinstance(profile, dict):
+            return False
+        if profile.get('requires_vm') is True:
+            return True
+        if profile.get('runtime') == 'kvm-vm':
+            return True
+        return profile.get('key') in VM_PROFILES
+
+    def _runtime_for(self, bootstrap):
+        profile = bootstrap.get('profile') if isinstance(bootstrap, dict) else {}
+        if self._profile_is_vm(profile):
+            if self.vm_runtime is None:
+                detail = 'This profile requires a VM runtime, but no VM runtime is configured.'
+                if self._vm_runtime_error:
+                    detail += f' {self._vm_runtime_error}'
+                raise BoundaryError(detail)
+            return _RuntimeAdapter(self.vm_runtime, 'VM runtime')
+        return _RuntimeAdapter(self.runtime, 'Workspace runtime')
+
+    def _validate_profile_runtime(self, bootstrap):
+        profile = bootstrap.get('profile')
+        if profile is None:
+            return
+        if not isinstance(profile, dict):
+            raise BoundaryError('Control plane returned an invalid workspace profile.')
+        requires_vm = profile.get('requires_vm')
+        if requires_vm is not None and not isinstance(requires_vm, bool):
+            raise BoundaryError('Workspace profile requires_vm flag is invalid.')
+        key = profile.get('key')
+        runtime = profile.get('runtime')
+        if key in VM_PROFILES:
+            if runtime not in (None, 'kvm-vm') or requires_vm is False:
+                raise BoundaryError('The security-lab profile must use the kvm-vm runtime and requires_vm=true.')
+        elif requires_vm is True or runtime == 'kvm-vm':
+            raise BoundaryError('A non-VM workspace profile cannot require the kvm-vm runtime.')
+
+    def _network_enforcement_enabled(self):
+        return bool(getattr(self.config, 'net_enforce_enabled', False)) or self.net_enforcer is not None
+
+    def _prepare_network_namespace(self, bootstrap):
+        profile = bootstrap.get('profile') or {}
+        if self._profile_is_vm(profile):
+            return None
+        if not self._network_enforcement_enabled():
+            return None
+        if self.net_enforcer is None:
+            detail = self._net_enforcer_error or 'network enforcer was not initialized'
+            raise RuntimeFailure(f'Network enforcement is enabled but unavailable: {detail}')
+        try:
+            result = self.net_enforcer.prepare(self.public_id)
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - conversion to audited supervisor failure
+            raise RuntimeFailure(f'Workspace network enforcement failed: {exc}') from exc
+        if not isinstance(result, dict):
+            raise RuntimeFailure('Workspace network enforcer returned an invalid result.')
+        namespace = result.get('namespace_path')
+        try:
+            return validate_network_namespace(namespace)
+        except BoundaryError as exc:
+            raise RuntimeFailure(
+                f'Workspace network enforcer returned an unsafe namespace path: {exc}',
+            ) from exc
+
+    def _cleanup_network(self, bootstrap):
+        profile = bootstrap.get('profile') or {}
+        if self._profile_is_vm(profile):
+            return False
+        if not self._network_enforcement_enabled():
+            return False
+        if self.net_enforcer is None:
+            detail = self._net_enforcer_error or 'network enforcer was not initialized'
+            raise RuntimeFailure(f'Network enforcement is enabled but unavailable: {detail}')
+        try:
+            return bool(self.net_enforcer.cleanup(self.public_id))
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeFailure(f'Workspace network cleanup failed: {exc}') from exc
+
     # ---------------------------------------------------------------- spec
 
     def _spec_for(self, bootstrap):
         profile = bootstrap.get('profile') or {}
-        image_id = self.images.resolve(profile)
         policy = bootstrap.get('policy') or {}
         quotas = policy.get('quotas') if isinstance(policy, dict) else None
         if not isinstance(quotas, dict):
@@ -298,6 +459,36 @@ class WorkspaceSupervisor:
         usage = self.paths.usage_bytes(self.public_id)
         if usage > quota:
             raise RuntimeFailure('Workspace storage quota is exceeded; increase the quota or reset the workspace.')
+        if self._profile_is_vm(profile):
+            if self.vm_runtime is None:
+                detail = 'This profile requires a VM runtime, but no VM runtime is configured.'
+                if self._vm_runtime_error:
+                    detail += f' {self._vm_runtime_error}'
+                raise BoundaryError(detail)
+            entry = self.vm_images.resolve(profile)
+            try:
+                ensure_sibling_packages()
+                from guardian_vm_runtime import VMSpec
+                spec = VMSpec(
+                    public_id=self.public_id,
+                    image_path=Path(entry['base_image_path']),
+                    project_dir=layout['project'],
+                    env_dir=layout['env'],
+                    cpu_cores=quotas.get('cpu_cores'),
+                    memory_mb=quotas.get('memory_mb'),
+                    base_sha256=entry['sha256'],
+                    display_port=self.config.vm_display_port,
+                )
+            except SupervisorError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                message = str(exc) or 'VM launch specification is invalid.'
+                if type(exc).__name__ == 'BoundaryError':
+                    raise BoundaryError(message) from exc
+                raise RuntimeFailure(message) from exc
+            return spec, layout, quota
+        image_id = self.images.resolve(profile)
+        namespace = self._prepare_network_namespace(bootstrap)
         try:
             spec = WorkspaceSpec(
                 public_id=self.public_id,
@@ -306,6 +497,7 @@ class WorkspaceSupervisor:
                 env_dir=str(layout['env']),
                 cpu_cores=quotas.get('cpu_cores'),
                 memory_mb=quotas.get('memory_mb'),
+                network_namespace=namespace,
             )
         except BoundaryError as exc:
             raise BoundaryError(str(exc)) from exc
@@ -318,11 +510,14 @@ class WorkspaceSupervisor:
             usage = self.paths.usage_bytes(self.public_id) if self.paths.workspace_exists(self.public_id) else 0
         except Exception:
             usage = None
+        profile = bootstrap.get('profile') or {}
+        kind = 'kvm-vm' if self._profile_is_vm(profile) else 'rootless-podman'
         payload = {
-            'runtime': 'rootless-podman',
+            'runtime': kind,
+            'runtime_kind': kind,
             'runtime_mode': 'rootless',
-            'network': self.network_runtime_label,
-            'profile_key': (bootstrap.get('profile') or {}).get('key'),
+            'network': self._network_label(bootstrap),
+            'profile_key': profile.get('key'),
             'policy_version': bootstrap.get('policy_version'),
             'disk_used_bytes': usage,
             'disk_quota_mb': quotas.get('disk_mb') if isinstance(quotas, dict) else None,
@@ -330,6 +525,21 @@ class WorkspaceSupervisor:
         if extra:
             payload.update(extra)
         return payload
+
+    def _network_label(self, bootstrap):
+        profile = bootstrap.get('profile') or {}
+        if self._profile_is_vm(profile):
+            # QEMU VMs run with -nic none; security-lab stays isolated.
+            return 'none'
+        if self._network_enforcement_enabled():
+            if self.net_enforcer is None:
+                return 'none'
+            try:
+                active = self.net_enforcer.namespace_for(self.public_id)
+            except Exception:  # noqa: BLE001 - label must not fail reporting
+                active = None
+            return 'gateway-enforced' if active else 'none'
+        return 'gateway-configured' if self.gateway is not None else 'none'
 
     # -------------------------------------------------------------- snapshots
 
@@ -583,9 +793,11 @@ class WorkspaceSupervisor:
             if not isinstance(snapshot_file, str) or not snapshot_file:
                 raise SnapshotError('Restore snapshot filename is invalid.')
             path = self.snapshots.find(self.public_id, snapshot_file)
-            status = self.runtime.status(self.public_id)
+            runtime = self._runtime_for(bootstrap)
+            status = runtime.status(self.public_id)
             if status in {'running', 'paused'}:
-                self.runtime.stop(self.public_id)
+                runtime.stop(self.public_id)
+            self._cleanup_network(bootstrap)
             workspace_dir = self.paths.workspace_dir(self.public_id)
             restored = self.snapshots.restore(
                 self.public_id, workspace_dir, snapshot_path=path,
@@ -662,54 +874,59 @@ class WorkspaceSupervisor:
 
     def _run_action(self, action, bootstrap):
         desired_state = bootstrap.get('desired_state')
-        status = self.runtime.status(self.public_id)
+        runtime = self._runtime_for(bootstrap)
+        status = runtime.status(self.public_id)
         if action == 'launch':
             if status == 'running':
                 return 'running', 'Workspace is already running.'
             if status == 'paused':
-                self.runtime.unpause(self.public_id)
+                runtime.unpause(self.public_id)
                 return 'running', 'Workspace resumed.'
             spec, _layout, _quota = self._spec_for(bootstrap)
-            self.runtime.launch(spec)
+            runtime.launch(spec)
             return 'running', 'Workspace started.'
         if action == 'pause':
             if status == 'paused':
                 return 'paused', 'Workspace is already paused.'
             if status in {'running'}:
-                self.runtime.pause(self.public_id)
+                runtime.pause(self.public_id)
                 return 'paused', 'Workspace paused.'
             return 'stopped', 'Workspace is stopped; there is no running process to pause.'
         if action == 'stop':
             if status in {'running', 'paused'}:
-                self.runtime.stop(self.public_id)
+                runtime.stop(self.public_id)
+            self._cleanup_network(bootstrap)
             self._snapshot_project(bootstrap, 'stop')
             if status in {'running', 'paused'}:
                 return 'stopped', 'Workspace stopped.'
             return 'stopped', 'Workspace is already stopped.'
         if action == 'reset_tools':
             if status is not None:
-                self.runtime.stop(self.public_id)
-                self.runtime.remove(self.public_id, missing_ok=True)
+                runtime.stop(self.public_id)
+                runtime.remove(self.public_id, missing_ok=True)
+            self._cleanup_network(bootstrap)
             self.paths.reset_tools(self.public_id)
             if desired_state == 'running':
                 spec, _layout, _quota = self._spec_for(bootstrap)
-                self.runtime.launch(spec)
+                runtime.launch(spec)
                 return 'running', 'Workspace tools reset and the workspace restarted.'
             return 'stopped', 'Workspace tools were reset.'
         if action == 'reset_clean':
             if status is not None:
-                self.runtime.stop(self.public_id)
-                self.runtime.remove(self.public_id, missing_ok=True)
+                runtime.stop(self.public_id)
+                runtime.remove(self.public_id, missing_ok=True)
+            self._cleanup_network(bootstrap)
             self._snapshot_project(bootstrap, 'pre_reset_clean', required=True)
             self.paths.reset_clean(self.public_id)
             if desired_state == 'running':
                 spec, _layout, _quota = self._spec_for(bootstrap)
-                self.runtime.launch(spec)
+                runtime.launch(spec)
                 return 'running', 'Workspace reset clean and restarted.'
             return 'stopped', 'Workspace was reset clean.'
         if action == 'delete':
             if status is not None:
-                self.runtime.remove(self.public_id, missing_ok=True)
+                runtime.remove(self.public_id, missing_ok=True)
+            self._cleanup_network(bootstrap)
             self.paths.delete_workspace(self.public_id)
             return 'deleted', 'Workspace resources were removed.'
         raise BoundaryError('The control plane requested an unsupported workspace action.')
@@ -781,7 +998,9 @@ class WorkspaceSupervisor:
     def _limit_stop(self, action, detail, bootstrap):
         self._append_event(action, 'requested', bootstrap=bootstrap, data={'limit': action})
         try:
-            self.runtime.stop(self.public_id)
+            runtime = self._runtime_for(bootstrap)
+            runtime.stop(self.public_id)
+            self._cleanup_network(bootstrap)
         except Exception as exc:  # noqa: BLE001
             if not isinstance(exc, SupervisorError):
                 wrapped = RuntimeFailure(str(exc) or 'Workspace stop failed.')
@@ -831,7 +1050,8 @@ class WorkspaceSupervisor:
         desired_state = bootstrap.get('desired_state')
         if desired_state not in DESIRED_STATES:
             raise BoundaryError(f'Unsupported desired workspace state: {desired_state}.')
-        status = self.runtime.status(self.public_id)
+        runtime = self._runtime_for(bootstrap)
+        status = runtime.status(self.public_id)
         if desired_state == 'running':
             if status == 'running':
                 limited = self._enforce_running_limits(bootstrap)
@@ -915,9 +1135,11 @@ class WorkspaceSupervisor:
     def _stop_for_gateway_failure(self, bootstrap, detail):
         self._record_gateway_failure(bootstrap, detail)
         try:
-            status = self.runtime.status(self.public_id)
+            runtime = self._runtime_for(bootstrap)
+            status = runtime.status(self.public_id)
             if status in {'running', 'paused'}:
-                self.runtime.stop(self.public_id)
+                runtime.stop(self.public_id)
+            self._cleanup_network(bootstrap)
         except SupervisorError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -998,9 +1220,11 @@ class WorkspaceSupervisor:
         self.store.set_meta(SERVICE_ACTIVE, '0')
 
     def _recover_after_crash(self, bootstrap):
-        status = self.runtime.status(self.public_id)
+        runtime = self._runtime_for(bootstrap)
+        status = runtime.status(self.public_id)
         if status in {'running', 'paused'}:
-            self.runtime.stop(self.public_id)
+            runtime.stop(self.public_id)
+        self._cleanup_network(bootstrap)
         restored = False
         workspace_dir = self.paths.workspace_dir(self.public_id)
         project_path = workspace_dir / 'project'

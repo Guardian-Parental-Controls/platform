@@ -16,7 +16,14 @@ from .errors import BoundaryError, RuntimeFailure
 from .security import IMAGE_ID_PATTERN
 
 CONTAINER_NAME_PATTERN = re.compile(r'^guardian-ws-ws_[A-Za-z0-9_-]{12,32}$')
+NETWORK_NAMESPACE_PATTERN = re.compile(r'^/proc/[1-9][0-9]{0,9}/ns/net$')
 PIDS_LIMIT = 256
+
+
+def validate_network_namespace(value):
+    if not isinstance(value, str) or not NETWORK_NAMESPACE_PATTERN.match(value):
+        raise BoundaryError('Network namespace must be a /proc/<pid>/ns/net path.')
+    return value
 
 # Variables Podman needs in a normal rootless session. Supervisor secrets and
 # unrelated parent environment are deliberately not forwarded.
@@ -35,6 +42,7 @@ class WorkspaceSpec:
     env_dir: str
     cpu_cores: int
     memory_mb: int
+    network_namespace: str | None = None
 
     def __post_init__(self):
         if not IMAGE_ID_PATTERN.match(self.image_id):
@@ -46,6 +54,8 @@ class WorkspaceSpec:
             raise BoundaryError('CPU limit must be between 1 and 4 cores.')
         if isinstance(self.memory_mb, bool) or not isinstance(self.memory_mb, int) or not 512 <= self.memory_mb <= 8192:
             raise BoundaryError('Memory limit must be between 512 and 8192 MB.')
+        if self.network_namespace is not None:
+            validate_network_namespace(self.network_namespace)
 
 
 def container_name(public_id):
@@ -110,6 +120,11 @@ class PodmanRuntime:
 
     def build_run_args(self, spec):
         name = container_name(spec.public_id)
+        if spec.network_namespace is None:
+            network_arg = '--network=none'
+        else:
+            namespace = validate_network_namespace(spec.network_namespace)
+            network_arg = f'--network=ns:{namespace}'
         return [
             'run', '--detach',
             '--name', name,
@@ -128,7 +143,7 @@ class PodmanRuntime:
             '--memory', f'{spec.memory_mb}m',
             '--memory-swap', f'{spec.memory_mb}m',
             '--cpus', f'{spec.cpu_cores}',
-            '--network=none',
+            network_arg,
             '--volume', f'{spec.project_dir}:/workspace/project:rw,Z',
             '--volume', f'{spec.env_dir}:/workspace/env:rw,Z',
             '--workdir', '/workspace/project',
@@ -156,7 +171,18 @@ class PodmanRuntime:
     def launch(self, spec):
         name = container_name(spec.public_id)
         self.remove(spec.public_id, missing_ok=True)
-        output = self._invoke(self.build_run_args(spec), timeout=60)
+        try:
+            output = self._invoke(self.build_run_args(spec), timeout=60)
+        except RuntimeFailure as exc:
+            detail = str(exc).lower()
+            if spec.network_namespace and (
+                'namespace' in detail or 'permission denied' in detail or 'faccessat' in detail
+            ):
+                raise RuntimeFailure(
+                    f'{exc} Rootless Podman could not join the workspace network namespace; '
+                    'refusing to fall back to host networking.',
+                ) from exc
+            raise
         return output.splitlines()[-1] if output else name
 
     def pause(self, public_id):

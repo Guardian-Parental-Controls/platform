@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -20,11 +21,34 @@ from .config import SupervisorConfig
 from .errors import ConfigError, GatewayError, SupervisorError
 from .security import load_control_trusted_keys
 from .gateway import GatewayAdminClient
-from .images import ImageCatalogue
+from .images import ImageCatalogue, load_trusted_keys
+from .vm_images import VMImageCatalogue
 
 CGROUP_V2_CONTROLLERS = Path('/sys/fs/cgroup/cgroup.controllers')
 USERNS_CLONE_SYSCTL = Path('/proc/sys/kernel/unprivileged_userns_clone')
 MAX_NAMESPACES_SYSCTL = Path('/proc/sys/user/max_user_namespaces')
+KVM_DEVICE = Path('/dev/kvm')
+NET_ENFORCE_TOOLS = ('unshare', 'nsenter', 'nft', 'pasta', 'ip')
+
+
+def _tool_path(name):
+    for candidate in (Path('/usr/bin') / name, Path('/bin') / name):
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+        except OSError:
+            continue
+    found = shutil.which(name)
+    return found if found and os.path.isabs(found) else None
+
+
+def _executable_ok(path):
+    return (
+        isinstance(path, str)
+        and path.startswith('/')
+        and os.path.isfile(path)
+        and os.access(path, os.X_OK)
+    )
 
 
 def _check(name, ok, detail, *, status=None):
@@ -197,6 +221,111 @@ def run_preflight(
         ))
     except (ConfigError, SupervisorError) as exc:
         checks.append(_check('signed_image_catalogue', False, str(exc)))
+
+    vm_configured = config.vm_images_file is not None
+    try:
+        if vm_configured:
+            vm_catalogue = VMImageCatalogue.load(
+                config.vm_images_file, config.vm_image_trusted_keys_file,
+            )
+            vm_entries = vm_catalogue.entries
+            checks.append(_check(
+                'vm_image_catalogue', bool(vm_entries),
+                f'Signed VM catalogue verified with {len(vm_entries)} VM base image reference(s).'
+                if vm_entries else 'No signed local VM base image references are installed.',
+            ))
+        else:
+            checks.append(_check(
+                'vm_image_catalogue', True,
+                'No signed VM image catalogue is configured; security-lab VM profiles are disabled.',
+                status='warn',
+            ))
+    except (ConfigError, SupervisorError, OSError) as exc:
+        checks.append(_check('vm_image_catalogue', False, str(exc)))
+
+    if config.vm_image_trusted_keys_file is not None:
+        try:
+            vm_keys = load_trusted_keys(config.vm_image_trusted_keys_file)
+            checks.append(_check(
+                'vm_image_trusted_keys', True,
+                f'VM image trusted keys loaded with {len(vm_keys)} key(s).',
+            ))
+        except ConfigError as exc:
+            checks.append(_check('vm_image_trusted_keys', False, str(exc)))
+    elif vm_configured:
+        checks.append(_check(
+            'vm_image_trusted_keys', False,
+            'A trusted VM image catalogue key file is required when a VM catalogue is configured.',
+        ))
+    else:
+        checks.append(_check(
+            'vm_image_trusted_keys', True,
+            'No VM image trusted key file is configured; VM profiles are disabled.',
+            status='warn',
+        ))
+
+    qemu_ok = _executable_ok(config.qemu_path)
+    qemu_fail = 'fail' if vm_configured else 'warn'
+    checks.append(_check(
+        'qemu',
+        qemu_ok,
+        f'QEMU executable is present at {config.qemu_path}.' if qemu_ok
+        else f'QEMU executable is missing or not executable at {config.qemu_path}.',
+        status=None if qemu_ok else qemu_fail,
+    ))
+    qemu_img_ok = _executable_ok(config.qemu_img_path)
+    checks.append(_check(
+        'qemu_img',
+        qemu_img_ok,
+        f'qemu-img executable is present at {config.qemu_img_path}.' if qemu_img_ok
+        else f'qemu-img executable is missing or not executable at {config.qemu_img_path}.',
+        status=None if qemu_img_ok else qemu_fail,
+    ))
+    kvm_ok = (
+        platform_name.startswith('linux')
+        and KVM_DEVICE.exists()
+        and os.access(KVM_DEVICE, os.R_OK | os.W_OK)
+    )
+    checks.append(_check(
+        'kvm',
+        kvm_ok,
+        'KVM is available at /dev/kvm and readable/writable by this user.' if kvm_ok
+        else 'KVM is unavailable (Linux /dev/kvm must exist and be readable/writable).',
+        status=None if kvm_ok else qemu_fail,
+    ))
+
+    if config.net_enforce_enabled:
+        net_tools_missing = []
+        for tool in NET_ENFORCE_TOOLS:
+            path = _tool_path(tool)
+            if path is None:
+                net_tools_missing.append(tool)
+                checks.append(_check(
+                    f'net_enforce_{tool}', False,
+                    f'Required network enforcement tool is missing or not executable: {tool}.',
+                ))
+            else:
+                checks.append(_check(
+                    f'net_enforce_{tool}', True,
+                    f'Network enforcement tool {tool} found at {path}.',
+                ))
+        checks.append(_check(
+            'network_enforcement', not net_tools_missing,
+            'Network enforcement tools are available.'
+            if not net_tools_missing
+            else 'Network enforcement is enabled but required tools are missing: '
+                 + ', '.join(net_tools_missing) + '.',
+        ))
+        checks.append(_check_directory(
+            'net_enforce_state_directory', config.net_enforce_state_dir,
+            private=True, euid=euid,
+        ))
+    else:
+        checks.append(_check(
+            'network_enforcement', True,
+            'Network enforcement is disabled; containers launch with --network=none.',
+            status='warn',
+        ))
 
     if config.control_trusted_keys_file is None:
         checks.append(_check(

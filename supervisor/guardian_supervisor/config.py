@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import socket
@@ -16,6 +17,104 @@ from .security import PUBLIC_ID_PATTERN
 TOKEN_PREFIX = 'gws_sup_'
 SUPERVISOR_ID_PATTERN = re.compile(r'^[A-Za-z0-9._-]{1,80}$')
 DEFAULT_POLL_INTERVAL = 2.0
+DEFAULT_QEMU_PATH = '/usr/bin/qemu-system-x86_64'
+DEFAULT_QEMU_IMG_PATH = '/usr/bin/qemu-img'
+DEFAULT_NET_GATEWAY_HOST = '10.0.2.2'
+
+
+def _optional_absolute_path(value, field):
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return _absolute_path(value, field)
+
+
+def _absolute_executable(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f'{field} must be an absolute executable path.')
+    text = value.strip()
+    if not text.startswith('/') or any(ch in text for ch in ('\x00', '\n', '\r')):
+        raise ConfigError(f'{field} must be an absolute executable path.')
+    return text
+
+
+def _parse_bool(value, field):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {'1', 'true', 'yes', 'on'}:
+            return True
+        if lowered in {'', '0', 'false', 'no', 'off'}:
+            return False
+    raise ConfigError(f'{field} must be a boolean (true/false).')
+
+
+def _parse_ports(value, field):
+    if isinstance(value, str):
+        raw_items = [item.strip() for item in value.split(',') if item.strip()]
+        items = raw_items
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        raise ConfigError(f'{field} must be a comma-separated list or sequence of TCP ports.')
+    ports = []
+    for item in items:
+        if isinstance(item, str):
+            if not item.isdigit():
+                raise ConfigError(f'{field} entries must be TCP ports in 1..65535.')
+            port = int(item)
+        elif isinstance(item, bool) or not isinstance(item, int):
+            raise ConfigError(f'{field} entries must be TCP ports in 1..65535.')
+        else:
+            port = item
+        if not 1 <= port <= 65535:
+            raise ConfigError(f'{field} entries must be TCP ports in 1..65535.')
+        if port not in ports:
+            ports.append(port)
+    return tuple(ports)
+
+
+def _parse_dns_servers(value, field):
+    if isinstance(value, str):
+        items = [item.strip() for item in value.split(',') if item.strip()]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        raise ConfigError(f'{field} must be a comma-separated list or sequence of IPv4 addresses.')
+    servers = []
+    for item in items:
+        canonical = _validate_ipv4(item, field=field)
+        if canonical not in servers:
+            servers.append(canonical)
+    return tuple(servers)
+
+
+def _validate_ipv4(value, field):
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ConfigError(f'{field} must be a plain IPv4 address.')
+    try:
+        address = ipaddress.IPv4Address(value)
+    except (ipaddress.AddressValueError, ValueError) as exc:
+        raise ConfigError(f'{field} must be a plain IPv4 address.') from exc
+    if address.is_unspecified or address.is_multicast or address == ipaddress.IPv4Address('255.255.255.255'):
+        raise ConfigError(f'{field} must be a usable unicast IPv4 address.')
+    return str(address)
+
+
+def _validate_display_port(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        if not value.strip().isdigit():
+            raise ConfigError('vm_display_port must be an integer between 1 and 65535.')
+        value = int(value.strip())
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+        raise ConfigError('vm_display_port must be an integer between 1 and 65535.')
+    return value
 
 
 def _absolute_path(value, field):
@@ -118,6 +217,16 @@ class SupervisorConfig:
     log_level: str = 'INFO'
     gateway_admin_url: str = ''
     gateway_admin_token: str = ''
+    vm_images_file: Path | None = None
+    vm_image_trusted_keys_file: Path | None = None
+    qemu_path: str = DEFAULT_QEMU_PATH
+    qemu_img_path: str = DEFAULT_QEMU_IMG_PATH
+    vm_display_port: int | None = None
+    net_enforce_enabled: bool = False
+    net_gateway_ports: tuple[int, ...] = ()
+    net_gateway_host: str = DEFAULT_NET_GATEWAY_HOST
+    net_dns_servers: tuple[str, ...] = ()
+    net_enforce_state_dir: Path | None = None
 
     def __post_init__(self):
         if not isinstance(self.workspace_public_id, str) or not PUBLIC_ID_PATTERN.match(self.workspace_public_id):
@@ -170,11 +279,49 @@ class SupervisorConfig:
         object.__setattr__(self, 'gateway_admin_url', gateway_url)
         object.__setattr__(self, 'gateway_admin_token', gateway_token)
 
+        vm_images_file = _optional_absolute_path(self.vm_images_file, 'vm_images_file')
+        vm_trusted_keys = _optional_absolute_path(
+            self.vm_image_trusted_keys_file, 'vm_image_trusted_keys_file',
+        )
+        if vm_images_file is not None and vm_trusted_keys is None:
+            raise ConfigError(
+                'vm_image_trusted_keys_file is required when vm_images_file is configured.',
+            )
+        object.__setattr__(self, 'vm_images_file', vm_images_file)
+        object.__setattr__(self, 'vm_image_trusted_keys_file', vm_trusted_keys)
+        object.__setattr__(self, 'qemu_path', _absolute_executable(self.qemu_path, 'qemu_path'))
+        object.__setattr__(
+            self, 'qemu_img_path', _absolute_executable(self.qemu_img_path, 'qemu_img_path'),
+        )
+        object.__setattr__(self, 'vm_display_port', _validate_display_port(self.vm_display_port))
+        if not isinstance(self.net_enforce_enabled, bool):
+            raise ConfigError('net_enforce_enabled must be a boolean.')
+        ports = _parse_ports(self.net_gateway_ports, 'net_gateway_ports')
+        if self.net_enforce_enabled and not ports:
+            raise ConfigError('net_gateway_ports must be configured when network enforcement is enabled.')
+        object.__setattr__(self, 'net_gateway_ports', ports)
+        object.__setattr__(
+            self, 'net_gateway_host', _validate_ipv4(self.net_gateway_host, 'net_gateway_host'),
+        )
+        object.__setattr__(
+            self, 'net_dns_servers', _parse_dns_servers(self.net_dns_servers, 'net_dns_servers'),
+        )
+        net_state_dir = self.net_enforce_state_dir
+        if net_state_dir is None:
+            net_state_dir = state_dir / 'net_enforce'
+        else:
+            net_state_dir = _absolute_path(net_state_dir, 'net_enforce_state_dir')
+        object.__setattr__(self, 'net_enforce_state_dir', net_state_dir)
+
     @classmethod
     def from_values(cls, *, server_url=None, workspace_public_id=None, token=None, token_file=None,
                     state_dir=None, workspaces_root=None, images_file=None, image_trusted_keys_file=None,
                     control_trusted_keys_file=None,
                     gateway_admin_url=None, gateway_admin_token=None, gateway_admin_token_file=None,
+                    vm_images_file=None, vm_image_trusted_keys_file=None,
+                    qemu_path=None, qemu_img_path=None, vm_display_port=None,
+                    net_enforce_enabled=None, net_gateway_ports=None, net_gateway_host=None,
+                    net_dns_servers=None, net_enforce_state_dir=None,
                     env=None):
         env = os.environ if env is None else env
         server_url = server_url or env.get('GUARDIAN_SUPERVISOR_SERVER_URL')
@@ -191,6 +338,31 @@ class SupervisorConfig:
         image_trusted_keys_file = image_trusted_keys_file or env.get('GUARDIAN_SUPERVISOR_IMAGE_TRUSTED_KEYS')
         control_trusted_keys_file = control_trusted_keys_file or env.get('GUARDIAN_SUPERVISOR_CONTROL_TRUSTED_KEYS')
         podman_path = env.get('GUARDIAN_SUPERVISOR_PODMAN', '/usr/bin/podman')
+        vm_images_file = vm_images_file or env.get('GUARDIAN_SUPERVISOR_VM_IMAGES_FILE')
+        vm_image_trusted_keys_file = (
+            vm_image_trusted_keys_file or env.get('GUARDIAN_SUPERVISOR_VM_IMAGE_TRUSTED_KEYS')
+        )
+        qemu_path = qemu_path or env.get('GUARDIAN_SUPERVISOR_QEMU') or DEFAULT_QEMU_PATH
+        qemu_img_path = qemu_img_path or env.get('GUARDIAN_SUPERVISOR_QEMU_IMG') or DEFAULT_QEMU_IMG_PATH
+        if vm_display_port is None:
+            raw_display = env.get('GUARDIAN_SUPERVISOR_VM_DISPLAY_PORT')
+            if raw_display not in (None, ''):
+                vm_display_port = raw_display
+        if net_enforce_enabled is None:
+            raw_net_enabled = env.get('GUARDIAN_SUPERVISOR_NET_ENFORCE_ENABLED')
+            net_enforce_enabled = (
+                False if raw_net_enabled is None
+                else _parse_bool(raw_net_enabled, 'GUARDIAN_SUPERVISOR_NET_ENFORCE_ENABLED')
+            )
+        if net_gateway_ports is None:
+            raw_ports = env.get('GUARDIAN_SUPERVISOR_NET_GATEWAY_PORTS')
+            net_gateway_ports = () if raw_ports in (None, '') else raw_ports
+        if net_gateway_host is None:
+            net_gateway_host = env.get('GUARDIAN_SUPERVISOR_NET_GATEWAY_HOST') or DEFAULT_NET_GATEWAY_HOST
+        if net_dns_servers is None:
+            raw_dns = env.get('GUARDIAN_SUPERVISOR_NET_DNS_SERVERS')
+            net_dns_servers = () if raw_dns in (None, '') else raw_dns
+        net_enforce_state_dir = net_enforce_state_dir or env.get('GUARDIAN_SUPERVISOR_NET_ENFORCE_STATE_DIR')
         if state_dir is None:
             state_dir = '~/.local/state/guardian-workspace-supervisor'
         if workspaces_root is None:
@@ -224,4 +396,14 @@ class SupervisorConfig:
             log_level=log_level,
             gateway_admin_url=gateway_admin_url or '',
             gateway_admin_token=gateway_admin_token or '',
+            vm_images_file=vm_images_file or None,
+            vm_image_trusted_keys_file=vm_image_trusted_keys_file or None,
+            qemu_path=qemu_path,
+            qemu_img_path=qemu_img_path,
+            vm_display_port=vm_display_port,
+            net_enforce_enabled=net_enforce_enabled,
+            net_gateway_ports=net_gateway_ports,
+            net_gateway_host=net_gateway_host,
+            net_dns_servers=net_dns_servers,
+            net_enforce_state_dir=net_enforce_state_dir or None,
         )
