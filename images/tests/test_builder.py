@@ -36,6 +36,9 @@ def test_build_command_has_fixed_flags_and_local_only_output(tmp_path):
     assert '--privileged' not in argv
     assert '--network=host' not in argv
     assert '--network=none' in argv
+    # Buildah rejects container-run's keep-id namespace on Podman 6.2+; rootless
+    # builds already run in the caller's user namespace.
+    assert '--userns=keep-id' not in argv
     assert 'push' not in argv and 'export' not in argv
 
 

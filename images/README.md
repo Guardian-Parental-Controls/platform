@@ -22,7 +22,7 @@ curated Guardian Workspaces guest images:
   networking, capabilities, or container runtime sockets.
 - Generate a reproducible build context from a validated recipe.
 - Invoke `podman build` as an unprivileged user with fixed flags:
-  `--pull=never`, `--network=none`, `--userns=keep-id`, `--cap-drop=ALL`,
+  `--pull=never`, `--network=none`, `--cap-drop=ALL`,
   `--security-opt=no-new-privileges`, a read-only context bind mount, a local
   `localhost/guardian-workspace-<profile>:<version>` tag and `--iidfile`.
 - Parse the resulting local `sha256:<64 hex>` image ID and optionally verify,

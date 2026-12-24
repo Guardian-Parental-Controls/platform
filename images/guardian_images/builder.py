@@ -33,9 +33,12 @@ from .sbom import generate_sbom_bytes
 IMAGE_ID_PARSE_PATTERN = re.compile(r'^(?:sha256:)?([0-9a-f]{64})$')
 
 FIXED_BUILD_FLAGS = (
+    # Rootless `podman build` already runs inside a rootless user namespace.
+    # `--userns=keep-id` is a container-run setting and is rejected by the
+    # builder on current Podman releases (observed with Podman 6.2.1), so it
+    # is intentionally not part of the fixed build flags.
     '--pull=never',
     '--network=none',
-    '--userns=keep-id',
     '--cap-drop=ALL',
     '--security-opt=no-new-privileges',
 )
