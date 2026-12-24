@@ -19,6 +19,7 @@ from src.workspaces.errors import WorkspaceError, WorkspaceValidationError
 from src.workspaces.packages import evaluate_package_report
 from src.workspaces.review import (
     add_review_annotation,
+    attach_review_analysis,
     evaluate_review_request,
     get_review,
     list_grants,
@@ -187,6 +188,15 @@ def submit_annotation(workspace, review_ref):
         'annotation': annotation,
         'review': serialize_review(get_review(workspace, review.id)),
     }), 201
+
+
+@api_workspace_supervisor_bp.route('/api/workspaces/supervisor/<workspace_ref>/reviews/<review_ref>/analysis', methods=['POST'])
+@supervisor_api
+def submit_review_analysis(workspace, review_ref):
+    payload = _body()
+    result = attach_review_analysis(workspace, review_ref, payload, actor='supervisor')
+    db.session.commit()
+    return jsonify({'success': True, 'review': result}), 201
 
 
 @api_workspace_supervisor_bp.route('/api/workspaces/supervisor/<workspace_ref>/network-grants', methods=['GET'])

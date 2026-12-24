@@ -1307,6 +1307,31 @@
             });
         }
 
+        function dynamicAnalysisHtml(analysis) {
+            if (!analysis || typeof analysis !== 'object') return '';
+            const observations = (analysis.observations || []).map((item) =>
+                '<li><span class="badge text-bg-light border me-1">' + esc(item.kind || 'observation') + '</span>' + esc(item.message || item.text || '') + '</li>'
+            ).join('');
+            const notes = (analysis.contextual_notes || []).map((note) => {
+                const text = typeof note === 'string' ? note : (note && note.text) || '';
+                return text ? '<li>' + esc(text) + '</li>' : '';
+            }).join('');
+            const diff = analysis.filesystem_diff || {};
+            const workspaceDiff = diff.workspace || {};
+            const changedCount = ['created', 'modified', 'deleted'].reduce((total, key) => total + ((workspaceDiff[key] || []).length), 0);
+            const details = [];
+            if (observations) details.push('<div class="small fw-semibold mt-2">' + esc(tr('pages.workspaces.dynamic_evidence_observations', 'Disposable run observations')) + '</div><ul class="small mb-0 ps-3">' + observations + '</ul>');
+            if (notes) details.push('<div class="small fw-semibold mt-2">' + esc(tr('pages.workspaces.dynamic_evidence_notes', 'Contextual notes (advisory)')) + '</div><ul class="small mb-0 ps-3">' + notes + '</ul>');
+            if (changedCount) details.push('<div class="small text-secondary mt-1">' + esc(tr('pages.workspaces.dynamic_evidence_files', 'Project files changed in the disposable copy: {count}', { count: changedCount })) + '</div>');
+            return '<div class="border rounded p-3 mt-2 bg-body-tertiary">' +
+                '<div class="d-flex align-items-center gap-2 flex-wrap"><span class="fw-semibold small">' + esc(tr('pages.workspaces.dynamic_evidence_heading', 'Dynamic review evidence')) + '</span>' +
+                badge(analysis.status || 'recorded', toneFor(analysis.status || 'recorded')) +
+                (analysis.advisory_only ? badge(tr('pages.workspaces.dynamic_evidence_advisory', 'advisory only'), 'info') : '') + '</div>' +
+                '<div class="small text-secondary mt-1">' + esc(analysis.analyzer_version || '') + (analysis.duration_ms ? ' · ' + esc(analysis.duration_ms) + ' ms' : '') + '</div>' +
+                details.join('') +
+                '</div>';
+        }
+
         function renderReviews(data) {
             const body = el('wd-reviews-body');
             if (!body) return;
@@ -1318,6 +1343,7 @@
             }
             const cards = reviews.map((review) => {
                 const findings = (review.findings || []).map(findingHtml).join('');
+                const dynamicEvidence = dynamicAnalysisHtml(review.dynamic_analysis);
                 const annotations = (review.annotations || []).map((annotation) =>
                     '<div class="ws-annotation border-start border-3 ps-2 mb-2">' +
                     '<div class="small text-secondary">' + esc(annotation.author || 'child') + ' · ' + esc(formatDate(annotation.created_at)) + '</div>' +
@@ -1353,6 +1379,7 @@
                     (review.description ? '<p class="small mb-2">' + esc(review.description) + '</p>' : '') +
                     '<p class="mb-2">' + esc(review.summary) + '</p>' +
                     findings +
+                    dynamicEvidence +
                     (review.resolution_note ? '<div class="small text-secondary mt-2">' + esc(tr('pages.workspaces.resolution_note', 'Resolution note')) + ': ' + esc(review.resolution_note) + '</div>' : '') +
                     resolveBox +
                     '<div class="mt-3">' +

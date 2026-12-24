@@ -530,6 +530,7 @@ def serialize_annotation(annotation):
 
 
 def serialize_review(review):
+    context = review.context_json or {}
     return {
         'id': review.id,
         'request_id': review.request_id,
@@ -544,7 +545,8 @@ def serialize_review(review):
         'outcome': review.outcome,
         'summary': review.summary,
         'findings': review.findings_json or [],
-        'context': review.context_json or {},
+        'context': context,
+        'dynamic_analysis': context.get('dynamic_analysis'),
         'policy_version': review.policy_version,
         'analyzer_version': review.analyzer_version,
         'resolved_at': isoformat_z(review.resolved_at) if review.resolved_at else None,
@@ -1017,6 +1019,91 @@ def add_review_annotation(workspace, review_id, body, *, author='child'):
     )
     db.session.flush()
     return serialize_annotation(annotation)
+
+
+def attach_review_analysis(workspace, review_ref, payload, *, actor='supervisor'):
+    """Record bounded advisory dynamic-analysis evidence without changing outcome."""
+    if not isinstance(payload, dict):
+        raise WorkspaceValidationError('Analysis payload must be an object.', code='invalid_review_analysis')
+    allowed = {
+        'analyzer_version', 'status', 'exit_code', 'timed_out', 'duration_ms',
+        'observations', 'contextual_notes', 'teaching_matches', 'filesystem_diff',
+        'metadata', 'command', 'disclaimer', 'source_manifest_digest',
+    }
+    extra = set(payload) - allowed
+    if extra:
+        raise WorkspaceValidationError(
+            f'Analysis payload contains unsupported fields: {", ".join(sorted(extra))}.',
+            code='invalid_review_analysis',
+        )
+    review = _find_review(workspace, review_ref)
+    if review is None:
+        raise WorkspaceNotFound('Review not found.')
+    analyzer_version = _text(payload.get('analyzer_version'), 'analyzer_version', max_length=64)
+    status = payload.get('status')
+    if status not in {'completed', 'timed_out', 'failed'}:
+        raise WorkspaceValidationError('status must be completed, timed_out or failed.', code='invalid_review_analysis')
+    def _bounded(value, depth=0):
+        if depth > 8:
+            raise WorkspaceValidationError('Analysis payload is nested too deeply.', code='invalid_review_analysis')
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        if isinstance(value, str):
+            if len(value) > 4000:
+                raise WorkspaceValidationError('Analysis text value is too long.', code='invalid_review_analysis')
+            return value
+        if isinstance(value, list):
+            if len(value) > 50:
+                raise WorkspaceValidationError('Analysis list is too long.', code='invalid_review_analysis')
+            return [_bounded(item, depth + 1) for item in value]
+        if isinstance(value, dict):
+            if len(value) > 50:
+                raise WorkspaceValidationError('Analysis object has too many fields.', code='invalid_review_analysis')
+            return {str(key): _bounded(item, depth + 1) for key, item in value.items()}
+        raise WorkspaceValidationError('Analysis payload contains an unsupported value.', code='invalid_review_analysis')
+    bounded = _bounded(payload)
+    if canonical_json(bounded).__len__() > 32768:
+        raise WorkspaceValidationError('Analysis payload is too large.', code='invalid_review_analysis')
+    now = utc_now()
+    context = dict(review.context_json or {})
+    analysis_record = {
+        **bounded,
+        'analyzer_version': analyzer_version,
+        'status': status,
+        'recorded_at': isoformat_z(now),
+        'advisory': True,
+        'advisory_only': True,
+        'note': 'Dynamic analysis evidence is advisory and recorded alongside the review; it does not silently change the review outcome.',
+    }
+    context['dynamic_analysis'] = analysis_record
+    review.context_json = context
+    _, policy_version = _current_policy(workspace)
+    append_platform_event(
+        workspace,
+        event_type='review',
+        origin='review',
+        action='review.dynamic_analysis',
+        actor=actor,
+        target=f'review:{review.id}',
+        outcome='recorded',
+        rule_id=analyzer_version[:80],
+        policy_version=policy_version,
+        data={
+            'review_id': review.id,
+            'request_id': review.request_id,
+            'analyzer_version': analyzer_version,
+            'dynamic_status': status,
+            'exit_code': bounded.get('exit_code'),
+            'timed_out': bounded.get('timed_out'),
+            'observation_count': len(bounded.get('observations') or []) if isinstance(bounded.get('observations'), list) else 0,
+            'contextual_note_count': len(bounded.get('contextual_notes') or []) if isinstance(bounded.get('contextual_notes'), list) else 0,
+            'advisory': True,
+            'advisory_only': True,
+        },
+        occurred_at=now,
+    )
+    db.session.flush()
+    return serialize_review(review)
 
 
 def get_review(workspace, review_id):
