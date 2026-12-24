@@ -1,0 +1,73 @@
+{
+  "profile": "security-lab",
+  "version": "lab-desktop-1",
+  "base_image": "sha256:166d62855360f870aff731d161e3ebe8a8c9640acf5bcc92fe9954c3b9906537",
+  "requires_vm": true,
+  "vm_only": true,
+  "runtime": "kvm-vm",
+  "packages": [
+    {
+      "name": "nmap",
+      "version": "7.93+dfsg1-1",
+      "sha256": "1ca64831850d911d9b359f4d117b7cb70538709c9fb02f38553f0a09c90b0453",
+      "manager": "apt"
+    },
+    {
+      "name": "tigervnc-standalone-server",
+      "version": "1.13.1+dfsg-1",
+      "sha256": "39a58b9f1e7396ba6bbe8435a620fa091497bc3ceeb99bcc0a21cab054ee1fc8",
+      "manager": "apt"
+    },
+    {
+      "name": "wireshark",
+      "version": "4.0.17-0+deb12u1",
+      "sha256": "bd5b8268597851c7de872048793b13b585ede4dab2e49bbd031202132500b41d",
+      "manager": "apt"
+    },
+    {
+      "name": "xfce4",
+      "version": "4.18.1-1",
+      "sha256": "9f144160178b5bb9fea4371a8759c528d09550a97284601edc25c20f3b22d7d8",
+      "manager": "apt"
+    }
+  ],
+  "tools": [
+    {"name": "nmap", "version": "7.93"},
+    {"name": "tigervnc", "version": "1.13.1"},
+    {"name": "wireshark", "version": "4.0.17"},
+    {"name": "xfce4", "version": "4.18.1"}
+  ],
+  "entrypoint": ["/usr/bin/startxfce4"],
+  "labels": {
+    "org.guardian.profile": "security-lab",
+    "org.guardian.recipe": "curated-security-lab-desktop"
+  },
+  "desktop": {
+    "session": "xfce",
+    "display_server": "x11",
+    "rfb": true,
+    "rfb_package": "tigervnc-standalone-server",
+    "session_command": ["/usr/bin/startxfce4"]
+  },
+  "files": {
+    "etc/guardian/desktop-session.conf": "profile=security-lab\nsession=xfce\ndisplay_server=x11\nrfb=true\n"
+  },
+  "build": [
+    {
+      "op": "copy",
+      "src": "etc/guardian/desktop-session.conf",
+      "dest": "/etc/guardian/desktop-session.conf"
+    },
+    {
+      "op": "run",
+      "kind": "package-install",
+      "manager": "apt",
+      "packages": [
+        "nmap",
+        "tigervnc-standalone-server",
+        "wireshark",
+        "xfce4"
+      ]
+    }
+  ]
+}

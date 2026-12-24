@@ -226,6 +226,23 @@ def generate_keypair(
     }
 
 
+def ensure_trusted_signing_key(
+    key_id: str,
+    private_key: Ed25519PrivateKey,
+    trusted_keys: dict[str, str],
+) -> None:
+    """Refuse a signing key whose id is absent or does not match trusted keys."""
+    if not isinstance(key_id, str) or not KEY_ID_PATTERN.match(key_id):
+        raise SignatureError('Catalogue key_id may contain letters, numbers, dots, underscores and hyphens only.')
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SignatureError('Catalogue signing key must be an Ed25519 private key.')
+    trusted = trusted_keys.get(key_id)
+    if trusted is None:
+        raise SignatureError('Catalogue signing key id is not present in the trusted keys map.')
+    if trusted != public_key_b64(private_key):
+        raise SignatureError('Catalogue private key does not match the trusted public key for this key_id.')
+
+
 def create_signed_manifest(entries: dict[str, str], key_id: str, private_key: Ed25519PrivateKey) -> dict[str, Any]:
     entries = validate_entries(entries)
     if not isinstance(key_id, str) or not KEY_ID_PATTERN.match(key_id):

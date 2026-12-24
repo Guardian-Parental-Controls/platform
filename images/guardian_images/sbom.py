@@ -59,6 +59,15 @@ def generate_sbom(recipe: Recipe) -> dict[str, Any]:
         _property('guardian:sbom-format-marker', SBOM_FORMAT_MARKER),
         _property('guardian:generation', 'recipe-metadata-only-no-network'),
     ]
+    if recipe.desktop is not None:
+        metadata_properties.extend([
+            _property('guardian:desktop-session', recipe.desktop['session']),
+            _property('guardian:desktop-display-server', recipe.desktop['display_server']),
+            _property('guardian:desktop-rfb', 'true' if recipe.desktop['rfb'] else 'false'),
+            _property('guardian:desktop-session-command', ' '.join(recipe.desktop['session_command'])),
+        ])
+        if recipe.desktop.get('rfb_package'):
+            metadata_properties.append(_property('guardian:desktop-rfb-package', recipe.desktop['rfb_package']))
     metadata_properties.sort(key=lambda item: item['name'])
 
     os_component = {

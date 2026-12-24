@@ -23,10 +23,10 @@ from .errors import BuildError, ConfigError
 from .fsutils import atomic_write_bytes
 from .recipe import (
     Recipe,
+    StagedPackages,
     context_digest,
     generate_build_context,
     parse_recipe,
-    render_containerfile,
 )
 from .sbom import generate_sbom_bytes
 
@@ -203,6 +203,52 @@ def inspect_command(podman: str, image_ref: str) -> list[str]:
     return [podman, 'image', 'inspect', '--format', '{{.Id}}', image_ref]
 
 
+def base_image_inspect_command(podman: str, base_image: str) -> list[str]:
+    return [podman, 'image', 'inspect', '--format', '{{.Id}}', base_image]
+
+
+def verify_preloaded_base_image(
+    runner: PodmanRunnerProtocol,
+    base_image: str,
+    *,
+    timeout: float,
+    max_output_bytes: int,
+) -> None:
+    """Verify the digest-pinned base image is already present locally.
+
+    The builder always runs ``podman build --pull=never``; operators preload
+    the pinned base image outside the build (for example with a verified
+    upstream mirror) before invoking the pipeline.
+    """
+    podman = getattr(runner, 'podman', None)
+    if not isinstance(podman, str) or not podman:
+        raise BuildError('Injected Podman runner must expose a podman executable name.')
+    try:
+        result = runner.run(
+            base_image_inspect_command(podman, base_image),
+            timeout=timeout,
+            max_output_bytes=max_output_bytes,
+        )
+    except BuildError:
+        raise
+    except Exception as exc:  # pragma: no cover - defensive guard for injected runners
+        raise BuildError(f'Podman runner failed unexpectedly during base-image preflight: {exc}') from exc
+    if not all(hasattr(result, attr) for attr in ('returncode', 'stdout', 'stderr')):
+        raise BuildError('Podman runner returned an invalid result object during base-image preflight.')
+    if result.returncode != 0:
+        detail = (str(result.stderr) or str(result.stdout) or '').strip()[:500]
+        suffix = f': {detail}' if detail else ''
+        raise BuildError(
+            f'Pinned base image {base_image} is not preloaded in local Podman storage.'
+            f' Preload it outside the build pipeline (--pull=never stays fixed){suffix}.',
+        )
+    inspected_id = parse_image_id(result.stdout)
+    if inspected_id != base_image:
+        raise BuildError(
+            f'Pinned base image {base_image} preflight returned a different image id {inspected_id}; refusing to build.',
+        )
+
+
 def parse_image_id(raw: str) -> str:
     if not isinstance(raw, str):
         raise BuildError('Podman returned a non-string image id.')
@@ -287,19 +333,29 @@ class ImageBuilder:
             raise BuildError(f'Podman output exceeded the {self.max_output_bytes}-byte cap.')
         return result
 
-    def build(self, recipe: Recipe | dict[str, Any], *, output_dir: str | os.PathLike[str] | None = None) -> BuildResult:
+    def build(
+        self,
+        recipe: Recipe | dict[str, Any],
+        *,
+        output_dir: str | os.PathLike[str] | None = None,
+        staged_packages: StagedPackages | None = None,
+    ) -> BuildResult:
         validated = recipe if isinstance(recipe, Recipe) else parse_recipe(recipe)
         if validated.requires_vm or validated.vm_only:
             raise BuildError(
                 'VM-only workspace profiles require a separate VM runtime; the rootless Podman image builder refuses them.',
             )
+        if validated.desktop is not None and staged_packages is None:
+            raise BuildError(
+                'Desktop recipes require verified offline staged package inputs; use the build-desktop pipeline or pass staged_packages.',
+            )
         self.runner.ensure_rootless()
         podman = self._podman()
 
         sbom, sbom_bytes, sbom_digest = generate_sbom_bytes(validated)
-        context = generate_build_context(validated)
+        context = generate_build_context(validated, staged_packages=staged_packages)
         ctx_digest = context_digest(context)
-        containerfile = render_containerfile(validated).encode('utf-8')
+        containerfile = context['Containerfile']
         containerfile_sha256 = hashlib.sha256(containerfile).hexdigest()
         image_ref = f'localhost/guardian-workspace-{validated.profile}:{validated.version}'
 

@@ -36,3 +36,11 @@ class BuildError(GuardianImagesError):
     """Local rootless Podman build failure or invalid build request."""
 
     exit_code = 3
+
+
+class BundleError(ConfigError):
+    """Signed guest bundle format, provenance or archive validation failure."""
+
+
+class StagingError(ConfigError):
+    """Local verified package artifact store validation or staging failure."""

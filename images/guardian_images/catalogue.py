@@ -18,8 +18,8 @@ from .signed import (
     IMAGE_ID_PATTERN,
     KEY_ID_PATTERN,
     create_signed_manifest,
+    ensure_trusted_signing_key,
     load_trusted_keys,
-    public_key_b64,
     validate_entries,
     verify_manifest,
     verify_manifest_file,
@@ -101,15 +101,7 @@ def _check_private_key_matches_trusted(
     private_key: Ed25519PrivateKey,
     trusted_keys: dict[str, str],
 ) -> None:
-    if not isinstance(key_id, str) or not KEY_ID_PATTERN.match(key_id):
-        raise SignatureError('Catalogue key_id may contain letters, numbers, dots, underscores and hyphens only.')
-    if not isinstance(private_key, Ed25519PrivateKey):
-        raise SignatureError('Catalogue signing key must be an Ed25519 private key.')
-    trusted = trusted_keys.get(key_id)
-    if trusted is None:
-        raise SignatureError('Catalogue signing key id is not present in the trusted keys map.')
-    if trusted != public_key_b64(private_key):
-        raise SignatureError('Catalogue private key does not match the trusted public key for this key_id.')
+    ensure_trusted_signing_key(key_id, private_key, trusted_keys)
 
 
 def sign_catalogue(

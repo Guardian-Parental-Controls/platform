@@ -50,6 +50,28 @@ FILE_SEGMENT_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 ENTRYPOINT_ARG_PATTERN = re.compile(r'^[^\x00-\x1f\x7f]+$')
 
 PACKAGE_MANAGERS = frozenset({'apt', 'dnf', 'apk', 'pip', 'npm'})
+DISPLAY_SERVERS = frozenset({'x11', 'wayland'})
+DESKTOP_SESSIONS: dict[str, dict[str, Any]] = {
+    'xfce': {
+        'display_servers': frozenset({'x11'}),
+        'session_command': ('/usr/bin/startxfce4',),
+    },
+    'lxqt': {
+        'display_servers': frozenset({'x11'}),
+        'session_command': ('/usr/bin/startlxqt',),
+    },
+    'openbox': {
+        'display_servers': frozenset({'x11'}),
+        'session_command': ('/usr/bin/openbox-session',),
+    },
+    'sway': {
+        'display_servers': frozenset({'wayland'}),
+        'session_command': ('/usr/bin/sway',),
+    },
+}
+DESKTOP_FIELDS = frozenset({'session', 'display_server', 'rfb', 'rfb_package', 'session_command'})
+DESKTOP_RESERVED_LABEL_PREFIX = 'org.guardian.desktop.'
+PACKAGE_PAYLOAD_ROOT = '/run/guardian/packages'
 MAX_RECIPE_BYTES = 1_000_000
 MAX_FILE_BYTES = 1_000_000
 MAX_TOTAL_FILE_BYTES = 4_000_000
@@ -70,6 +92,7 @@ TOP_LEVEL_FIELDS = frozenset({
     'labels',
     'build',
     'files',
+    'desktop',
     'requires_vm',
     'vm_only',
     'runtime',
@@ -267,27 +290,110 @@ def _validate_labels(raw: Any) -> dict[str, str]:
         value = raw[key]
         if not isinstance(key, str) or not LABEL_KEY_PATTERN.match(key):
             raise RecipeError(f'Label key {key!r} is not safe.')
+        if key.startswith(DESKTOP_RESERVED_LABEL_PREFIX):
+            raise RecipeError(
+                f'Label key {key!r} is reserved for generated desktop metadata labels.',
+            )
         if not isinstance(value, str) or len(value) > 256 or any(ch in value for ch in ('\x00', '\n', '\r')):
             raise RecipeError(f'Label {key!r} must be a short single-line string.')
         labels[key] = value
     return labels
 
 
+def _validate_argv(raw: Any, *, field_name: str) -> list[str]:
+    if not isinstance(raw, list) or not raw:
+        raise RecipeError(f'{field_name} must be a non-empty JSON argv list of strings.')
+    if len(raw) > MAX_ENTRYPOINT_ARGS:
+        raise RecipeError(f'{field_name} exceeds the {MAX_ENTRYPOINT_ARGS} argument limit.')
+    argv: list[str] = []
+    for index, arg in enumerate(raw):
+        if not isinstance(arg, str) or not arg or len(arg) > 256 or not ENTRYPOINT_ARG_PATTERN.match(arg):
+            raise RecipeError(f'{field_name}[{index}] must be a short single-line string.')
+        argv.append(arg)
+    if not argv[0].startswith('/'):
+        raise RecipeError(f'{field_name} must start with an absolute executable path.')
+    return argv
+
+
 def _validate_entrypoint(raw: Any) -> list[str]:
     if raw is None:
         return []
-    if not isinstance(raw, list) or not raw:
-        raise RecipeError('Recipe entrypoint must be a non-empty JSON argv list of strings.')
-    if len(raw) > MAX_ENTRYPOINT_ARGS:
-        raise RecipeError(f'Recipe entrypoint exceeds the {MAX_ENTRYPOINT_ARGS} argument limit.')
-    entrypoint: list[str] = []
-    for index, arg in enumerate(raw):
-        if not isinstance(arg, str) or not arg or len(arg) > 256 or not ENTRYPOINT_ARG_PATTERN.match(arg):
-            raise RecipeError(f'entrypoint[{index}] must be a short single-line string.')
-        entrypoint.append(arg)
-    if not entrypoint[0].startswith('/'):
-        raise RecipeError('Recipe entrypoint must start with an absolute executable path.')
-    return entrypoint
+    return _validate_argv(raw, field_name='entrypoint')
+
+
+def _validate_desktop(raw: Any, packages: list[dict[str, str]]) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise RecipeError('Recipe desktop metadata must be a JSON object.')
+    unknown = set(raw) - DESKTOP_FIELDS
+    if unknown:
+        raise RecipeError(
+            'Recipe desktop metadata contains unknown or disallowed fields: '
+            + ', '.join(sorted(unknown))
+            + '.',
+        )
+    session = raw.get('session')
+    if not isinstance(session, str) or session not in DESKTOP_SESSIONS:
+        raise RecipeError(
+            'desktop.session must be one of: ' + ', '.join(sorted(DESKTOP_SESSIONS)) + '.',
+        )
+    display_server = raw.get('display_server')
+    if not isinstance(display_server, str) or display_server not in DISPLAY_SERVERS:
+        raise RecipeError('desktop.display_server must be x11 or wayland.')
+    session_meta = DESKTOP_SESSIONS[session]
+    if display_server not in session_meta['display_servers']:
+        allowed = ', '.join(sorted(session_meta['display_servers']))
+        raise RecipeError(
+            f'desktop.session {session!r} does not support display_server {display_server!r}; allowed: {allowed}.',
+        )
+    rfb = _require_bool(raw.get('rfb', False), field_name='desktop.rfb')
+    rfb_package = raw.get('rfb_package')
+    if rfb_package is not None:
+        if not isinstance(rfb_package, str) or not rfb_package:
+            raise RecipeError('desktop.rfb_package must be a non-empty package name.')
+        if not PACKAGE_NAME_PATTERN.match(rfb_package) or '..' in rfb_package:
+            raise RecipeError('desktop.rfb_package must be a safe package name.')
+        if not any(package['name'] == rfb_package for package in packages):
+            raise RecipeError('desktop.rfb_package must reference a package declared in packages.')
+        if not rfb:
+            raise RecipeError('desktop.rfb_package is only allowed when desktop.rfb=true.')
+
+    allowlisted_command = list(session_meta['session_command'])
+    if 'session_command' in raw:
+        session_command = _validate_argv(raw.get('session_command'), field_name='desktop.session_command')
+        if session_command != allowlisted_command:
+            raise RecipeError(
+                f'desktop.session_command must match the allowlisted {session} session command '
+                f'{allowlisted_command!r}; arbitrary commands are refused.',
+            )
+    else:
+        session_command = allowlisted_command
+    desktop: dict[str, Any] = {
+        'session': session,
+        'display_server': display_server,
+        'rfb': rfb,
+        'session_command': session_command,
+    }
+    if rfb and rfb_package is not None:
+        desktop['rfb_package'] = rfb_package
+    return desktop
+
+
+def desktop_metadata_labels(recipe: 'Recipe') -> list[tuple[str, str]]:
+    """Return deterministic generated labels for validated desktop metadata."""
+    desktop = recipe.desktop
+    if not desktop:
+        return []
+    labels: dict[str, str] = {
+        'org.guardian.desktop.session': desktop['session'],
+        'org.guardian.desktop.display-server': desktop['display_server'],
+        'org.guardian.desktop.rfb': 'true' if desktop['rfb'] else 'false',
+        'org.guardian.desktop.session-command': ' '.join(desktop['session_command']),
+    }
+    if desktop.get('rfb_package'):
+        labels['org.guardian.desktop.rfb-package'] = desktop['rfb_package']
+    return sorted(labels.items())
 
 
 def _validate_relative_file_path(value: Any, *, field_name: str) -> str:
@@ -374,6 +480,10 @@ def _validate_build(
             if src not in files:
                 raise RecipeError(f'build[{index}].src {src!r} is not present in recipe files.')
             dest = _validate_dest_path(step.get('dest'), field_name=f'build[{index}].dest')
+            if dest == PACKAGE_PAYLOAD_ROOT or dest.startswith(PACKAGE_PAYLOAD_ROOT + '/'):
+                raise RecipeError(
+                    f'build[{index}].dest must not write into the reserved staged package directory {PACKAGE_PAYLOAD_ROOT}.',
+                )
             steps.append({'op': 'copy', 'src': src, 'dest': dest})
             continue
 
@@ -425,6 +535,7 @@ class Recipe:
     requires_vm: bool = False
     vm_only: bool = False
     runtime: str = 'rootless-podman'
+    desktop: dict[str, Any] | None = None
 
     def labels_dict(self) -> dict[str, str]:
         return dict(self.labels)
@@ -432,8 +543,15 @@ class Recipe:
     def files_dict(self) -> dict[str, str]:
         return dict(self.files)
 
+    def desktop_dict(self) -> dict[str, Any] | None:
+        if self.desktop is None:
+            return None
+        desktop = dict(self.desktop)
+        desktop['session_command'] = list(desktop['session_command'])
+        return desktop
+
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             'profile': self.profile,
             'version': self.version,
             'base_image': self.base_image,
@@ -447,6 +565,9 @@ class Recipe:
             'vm_only': self.vm_only,
             'runtime': self.runtime,
         }
+        if self.desktop is not None:
+            payload['desktop'] = self.desktop_dict()
+        return payload
 
 
 def _reject_forbidden_fields(raw: dict[str, Any]) -> None:
@@ -481,6 +602,7 @@ def parse_recipe(raw: Any) -> Recipe:
     entrypoint = _validate_entrypoint(raw.get('entrypoint'))
     files = _validate_files(raw.get('files'))
     build = _validate_build(raw.get('build'), packages, files)
+    desktop = _validate_desktop(raw.get('desktop'), packages)
 
     return Recipe(
         profile=profile,
@@ -495,6 +617,7 @@ def parse_recipe(raw: Any) -> Recipe:
         requires_vm=requires_vm,
         vm_only=vm_only,
         runtime=runtime,
+        desktop=desktop,
     )
 
 
@@ -535,6 +658,44 @@ def load_recipe_file(path: str | os.PathLike[str], *, allowed_root: str | os.Pat
     return parse_recipe(raw)
 
 
+@dataclass(frozen=True)
+class StagedPackage:
+    """A verified offline package payload staged into the build context."""
+
+    manager: str
+    name: str
+    version: str
+    sha256: str
+    context_path: str
+    container_path: str
+    size: int
+    data: bytes
+
+    def manifest_entry(self) -> dict[str, Any]:
+        return {
+            'manager': self.manager,
+            'name': self.name,
+            'version': self.version,
+            'sha256': self.sha256,
+            'size': self.size,
+            'context_path': self.context_path,
+            'container_path': self.container_path,
+        }
+
+
+@dataclass(frozen=True)
+class StagedPackages:
+    """Validated set of offline package payloads for a build context."""
+
+    entries: tuple[StagedPackage, ...] = ()
+
+    def by_identity(self) -> dict[tuple[str, str], StagedPackage]:
+        return {(entry.manager, entry.name): entry for entry in self.entries}
+
+    def manifest_entries(self) -> list[dict[str, Any]]:
+        return [entry.manifest_entry() for entry in self.entries]
+
+
 def _package_install_argv(manager: str, packages: list[dict[str, str]]) -> list[str]:
     if manager == 'apt':
         specs = [f"{pkg['name']}={pkg['version']}" for pkg in packages]
@@ -554,24 +715,90 @@ def _package_install_argv(manager: str, packages: list[dict[str, str]]) -> list[
     raise RecipeError(f'Unsupported package manager {manager!r}.')
 
 
-def render_containerfile(recipe: Recipe) -> str:
-    """Generate a deterministic, shell-free Containerfile from a validated recipe."""
+def _offline_package_install_argv(
+    manager: str,
+    packages: list[dict[str, str]],
+    staged_by_identity: dict[tuple[str, str], StagedPackage],
+) -> list[str]:
+    paths: list[str] = []
+    for package in packages:
+        staged = staged_by_identity.get((manager, package['name']))
+        if staged is None:
+            raise RecipeError(
+                f'Staged package input for {manager}:{package["name"]} is missing from the build context.',
+            )
+        if staged.version != package['version'] or staged.sha256 != package['sha256']:
+            raise RecipeError(
+                f'Staged package input for {manager}:{package["name"]} does not match the pinned recipe metadata.',
+            )
+        paths.append(staged.container_path)
+    if manager == 'apt':
+        return ['apt-get', 'install', '--yes', '--no-install-recommends', '--no-download', *paths]
+    if manager == 'dnf':
+        return ['dnf', 'install', '--assumeyes', '--disablerepo=*', *paths]
+    if manager == 'apk':
+        return ['apk', 'add', '--no-network', '--no-cache', *paths]
+    if manager == 'pip':
+        return ['python3', '-m', 'pip', 'install', '--no-index', '--no-cache-dir', '--no-deps', *paths]
+    if manager == 'npm':
+        return ['npm', 'install', '--global', '--ignore-scripts', '--no-audit', '--no-fund', '--offline', *paths]
+    raise RecipeError(f'Unsupported package manager {manager!r}.')
+
+
+def _effective_entrypoint(recipe: Recipe) -> list[str]:
+    if recipe.entrypoint:
+        return list(recipe.entrypoint)
+    if recipe.desktop is not None:
+        return list(recipe.desktop['session_command'])
+    return []
+
+
+def render_containerfile(recipe: Recipe, *, staged_packages: StagedPackages | None = None) -> str:
+    """Generate a deterministic, shell-free Containerfile from a validated recipe.
+
+    Without ``staged_packages`` the legacy declarative package-install lines are
+    rendered for compatibility. Supplying verified staged packages renders
+    offline ``COPY`` instructions plus allow-listed, shell-free offline install
+    argv that cannot reach a network under the builder's ``--network=none``.
+    """
     lines = [
         '# Generated by guardian_images from a validated recipe. Do not edit by hand.',
         f'FROM {recipe.base_image}',
     ]
-    for key, value in recipe.labels:
+    all_labels = sorted([*recipe.labels, *desktop_metadata_labels(recipe)])
+    for key, value in all_labels:
         lines.append(f'LABEL {json.dumps(key)}={json.dumps(value)}')
+
+    staged_map: dict[tuple[str, str], StagedPackage] = {}
+    if staged_packages is not None:
+        for entry in staged_packages.entries:
+            if (
+                Path(entry.context_path).is_absolute()
+                or '..' in Path(entry.context_path).parts
+                or not entry.context_path.startswith('files/packages/')
+            ):
+                raise RecipeError('Staged package context path is not a safe relative path.')
+            if not entry.container_path.startswith(PACKAGE_PAYLOAD_ROOT + '/'):
+                raise RecipeError('Staged package container path escapes the reserved package directory.')
+            if '..' in Path(entry.container_path).parts:
+                raise RecipeError('Staged package container path contains traversal segments.')
+            staged_map[(entry.manager, entry.name)] = entry
+            lines.append(f'COPY {entry.context_path} {entry.container_path}')
+
     for step in recipe.build:
         if step['op'] == 'copy':
             lines.append(f"COPY files/payload/{step['src']} {step['dest']}")
         elif step['op'] == 'run':
-            argv = _package_install_argv(step['manager'], list(step['packages']))
+            if staged_packages is None:
+                argv = _package_install_argv(step['manager'], list(step['packages']))
+            else:
+                argv = _offline_package_install_argv(step['manager'], list(step['packages']), staged_map)
             lines.append('RUN ' + json.dumps(argv, ensure_ascii=False, separators=(',', ':')))
         else:  # pragma: no cover - validation prevents this
             raise RecipeError(f"Unsupported build step {step.get('op')!r}.")
-    if recipe.entrypoint:
-        lines.append('ENTRYPOINT ' + json.dumps(list(recipe.entrypoint), ensure_ascii=False, separators=(',', ':')))
+    entrypoint = _effective_entrypoint(recipe)
+    if entrypoint:
+        lines.append('ENTRYPOINT ' + json.dumps(entrypoint, ensure_ascii=False, separators=(',', ':')))
     return '\n'.join(lines) + '\n'
 
 
@@ -583,9 +810,13 @@ def recipe_snapshot_bytes(recipe: Recipe) -> bytes:
     return canonical_json_bytes(recipe.to_dict()) + b'\n'
 
 
-def generate_build_context(recipe: Recipe) -> dict[str, bytes]:
+def generate_build_context(
+    recipe: Recipe,
+    *,
+    staged_packages: StagedPackages | None = None,
+) -> dict[str, bytes]:
     """Return a deterministic relative-path -> bytes build context mapping."""
-    containerfile = render_containerfile(recipe).encode('utf-8')
+    containerfile = render_containerfile(recipe, staged_packages=staged_packages).encode('utf-8')
     snapshot = recipe_snapshot_bytes(recipe)
     file_entries = []
     payload: dict[str, bytes] = {}
@@ -597,7 +828,15 @@ def generate_build_context(recipe: Recipe) -> dict[str, bytes]:
             'sha256': hashlib.sha256(data).hexdigest(),
             'size': len(data),
         })
-    manifest = {
+    package_entries: list[dict[str, Any]] = []
+    if staged_packages is not None:
+        for entry in staged_packages.entries:
+            if entry.context_path in payload:
+                raise RecipeError('Staged package context path collides with another context file.')
+            payload[entry.context_path] = entry.data
+            package_entries.append(entry.manifest_entry())
+        package_entries.sort(key=lambda item: (item['manager'], item['name'], item['version']))
+    manifest: dict[str, Any] = {
         'format': 'guardian-workspace-build-context-v1',
         'profile': recipe.profile,
         'version': recipe.version,
@@ -608,6 +847,8 @@ def generate_build_context(recipe: Recipe) -> dict[str, bytes]:
         'recipe_sha256': hashlib.sha256(recipe_snapshot_bytes(recipe)).hexdigest(),
         'files': file_entries,
     }
+    if staged_packages is not None:
+        manifest['packages'] = package_entries
     context: dict[str, bytes] = {
         'Containerfile': containerfile,
         'files/manifest.json': canonical_json_bytes(manifest) + b'\n',
