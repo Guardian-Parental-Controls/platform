@@ -16,7 +16,7 @@ from src.models.workspace import (
     WorkspaceSecurityLab,
     WorkspaceSnapshot,
 )
-from src.workspaces import backups, display, layers, security_lab
+from src.workspaces import backups, display, layers, security_lab, control_signing
 from src.workspaces.audit import append_platform_event, summarize_workspace
 from src.workspaces.catalog import DEFAULT_PROFILE_KEY, get_profile
 from src.workspaces.errors import (
@@ -689,7 +689,7 @@ def supervisor_bootstrap(workspace):
         grant for grant in list_grants(workspace)
         if grant.get('status') == 'active' and not grant.get('expired')
     ]
-    return {
+    return control_signing.sign_bootstrap({
         'workspace': serialize_workspace(workspace, include_current_policy=False),
         'desired_state': workspace.desired_state,
         'desired_revision': workspace.desired_revision,
@@ -706,7 +706,7 @@ def supervisor_bootstrap(workspace):
         'network_grants': grants,
         'backup_actions': backups.pending_actions_payload(workspace),
         'backup_schedule': settings.get('backups') if isinstance(settings, dict) else None,
-    }
+    })
 
 
 def report_supervisor_state(workspace, payload):
