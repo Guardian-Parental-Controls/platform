@@ -79,6 +79,17 @@ def build_parser():
     parser.add_argument('--host-guard-range-size', type=int, default=None,
                         help='Subordinate UID/GID range size per workspace (default 65536).')
     parser.add_argument('--host-guard-cgroup-backend', help="Host guard cgroup backend: auto, systemd or cgroup (default auto).")
+    parser.add_argument('--companion-interval', type=int, help='Minimum seconds between optional companion service runs (5-3600, default 30).')
+    parser.add_argument('--package-reporting', action='store_true', default=None,
+                        help='Enable optional local package-gate decision reporting companion (GUARDIAN_SUPERVISOR_PACKAGE_REPORTING).')
+    parser.add_argument('--package-gate-data-dir', help='Existing local package gate data directory containing gate.sqlite3.')
+    parser.add_argument('--package-gate-workspace', help='Package gate workspace id to sync (default: default).')
+    parser.add_argument('--review-worker', action='store_true', default=None,
+                        help='Enable optional dynamic review-analysis companion (GUARDIAN_SUPERVISOR_REVIEW_WORKER).')
+    parser.add_argument('--review-worker-command', help="Analysis argv as a plain string, e.g. 'python3 main.py' (no shell).")
+    parser.add_argument('--review-worker-timeout', type=int, help='Review analysis timeout in seconds (1-300).')
+    parser.add_argument('--review-worker-age-profile', choices=('under8', 'eight12', 'teen'),
+                        help='Advisory age profile passed to the review worker (default eight12).')
     parser.add_argument('--gateway-admin-url', help='Loopback workspace gateway admin URL.')
     parser.add_argument('--gateway-admin-token-file', help='Path to mode-0600 gateway admin token file.')
     parser.add_argument('--podman', help='Absolute path to Podman.')
@@ -119,6 +130,14 @@ def main(argv=None):
             host_guard_state_dir=args.host_guard_state_dir,
             host_guard_range_size=args.host_guard_range_size,
             host_guard_cgroup_backend=args.host_guard_cgroup_backend,
+            companion_interval_seconds=args.companion_interval,
+            package_reporting_enabled=args.package_reporting,
+            package_gate_data_dir=args.package_gate_data_dir,
+            package_gate_workspace_id=args.package_gate_workspace,
+            review_worker_enabled=args.review_worker,
+            review_worker_command=args.review_worker_command,
+            review_worker_timeout_seconds=args.review_worker_timeout,
+            review_worker_age_profile=args.review_worker_age_profile,
             env=dict(os.environ, **{
                 key: value for key, value in {
                     'GUARDIAN_SUPERVISOR_PODMAN': args.podman,

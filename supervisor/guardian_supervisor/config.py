@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import shlex
 import socket
 import stat
 from dataclasses import dataclass
@@ -74,6 +75,137 @@ def _parse_ports(value, field):
         if port not in ports:
             ports.append(port)
     return tuple(ports)
+
+
+_COMMAND_ARG_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._/-]{0,127}$')
+_REVIEW_AGE_PROFILES = frozenset({'under8', 'eight12', 'teen'})
+
+
+def _parse_bounded_int(value, field, low, high):
+    if isinstance(value, bool):
+        raise ConfigError(f'{field} must be an integer between {low} and {high}.')
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.isdigit():
+            raise ConfigError(f'{field} must be an integer between {low} and {high}.')
+        value = int(text)
+    if not isinstance(value, int):
+        raise ConfigError(f'{field} must be an integer between {low} and {high}.')
+    if not low <= value <= high:
+        raise ConfigError(f'{field} must be between {low} and {high}.')
+    return value
+
+
+def _normalize_script_path(script):
+    if len(script) > 240:
+        raise ConfigError('review_worker_command script path is too long.')
+    if '\\' in script:
+        raise ConfigError('review_worker_command script path must use "/" separators.')
+    if script.startswith('/') or script.startswith('~'):
+        raise ConfigError('review_worker_command script path must be relative.')
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in script):
+        raise ConfigError('review_worker_command script path must not contain control characters.')
+    parts = script.split('/')
+    if any(part in ('', '.', '..') for part in parts):
+        raise ConfigError('review_worker_command script path must be normalized without traversal.')
+    return '/'.join(parts)
+
+
+def _parse_review_command(value, field='review_worker_command'):
+    if isinstance(value, str):
+        try:
+            value = shlex.split(value)
+        except ValueError as exc:
+            raise ConfigError(f'{field} could not be parsed as an argv sequence.') from exc
+    if isinstance(value, (bytes, bytearray)) or not isinstance(value, (list, tuple)):
+        raise ConfigError(f'{field} must be an argv sequence, not a shell string.')
+    args = list(value)
+    if not 2 <= len(args) <= 8:
+        raise ConfigError(f'{field} must contain an interpreter and a script path (2-8 arguments).')
+    for arg in args:
+        if not isinstance(arg, str) or not arg or len(arg) > 240:
+            raise ConfigError(f'{field} arguments must be short non-empty strings.')
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in arg):
+            raise ConfigError(f'{field} arguments must not contain control characters.')
+    interpreter = args[0]
+    if interpreter != 'python3':
+        raise ConfigError(f"{field} interpreter must be 'python3'; shell commands are not allowed.")
+    script = args[1]
+    if script.startswith('-'):
+        raise ConfigError(f'{field} script path must not start with "-".')
+    if not script.endswith('.py'):
+        raise ConfigError(f'{field} script path must end with ".py".')
+    normalized = _normalize_script_path(script)
+    if normalized != script:
+        raise ConfigError(f'{field} script path must already be normalized.')
+    if normalized.count('/') + 1 > 16:
+        raise ConfigError(f'{field} script path is too deeply nested.')
+    for extra in args[2:]:
+        if extra.startswith('-'):
+            raise ConfigError(f'{field} script arguments must not start with "-".')
+        if not _COMMAND_ARG_RE.fullmatch(extra) or '..' in extra.split('/'):
+            raise ConfigError(f'{field} script argument contains unsupported characters.')
+    return (interpreter, normalized, *args[2:])
+
+
+def _existing_directory_path(value, field):
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    if not isinstance(value, (str, os.PathLike)) or not str(value).strip():
+        raise ConfigError(f'{field} must be a path.')
+    expanded = Path(os.path.expanduser(str(value)))
+    if not expanded.is_absolute():
+        raise ConfigError(f'{field} must be an absolute path.')
+    if ':' in str(expanded) or ',' in str(expanded):
+        raise ConfigError(f'{field} must not contain a colon or comma.')
+    try:
+        exists = os.path.lexists(expanded)
+    except OSError as exc:
+        raise ConfigError(f'Could not inspect {field}.') from exc
+    if not exists:
+        raise ConfigError(f'{field} must be an existing directory.')
+    try:
+        info = expanded.lstat()
+    except OSError as exc:
+        raise ConfigError(f'Could not inspect {field}.') from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise ConfigError(f'{field} must be a real directory, not a symlink.')
+    path = expanded.resolve()
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise ConfigError(f'{field} must be readable and writable by the supervisor user.')
+    db_path = path / 'gate.sqlite3'
+    try:
+        if os.path.lexists(db_path):
+            db_info = db_path.lstat()
+            if stat.S_ISLNK(db_info.st_mode) or not stat.S_ISREG(db_info.st_mode):
+                raise ConfigError(f'{field}/gate.sqlite3 must be a regular SQLite database file.')
+            if not os.access(db_path, os.R_OK | os.W_OK):
+                raise ConfigError(f'{field}/gate.sqlite3 must be readable and writable.')
+    except OSError as exc:
+        raise ConfigError(f'Could not inspect {field}/gate.sqlite3.') from exc
+    return path
+
+
+def _validate_gate_workspace(value):
+    if not isinstance(value, str):
+        raise ConfigError('package_gate_workspace_id must be text.')
+    value = value.strip()
+    if not value or len(value) > 120:
+        raise ConfigError('package_gate_workspace_id must be 1-120 characters.')
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ConfigError('package_gate_workspace_id must not contain control characters.')
+    return value
+
+
+def _validate_age_profile(value):
+    if not isinstance(value, str):
+        raise ConfigError("review_worker_age_profile must be 'under8', 'eight12' or 'teen'.")
+    value = value.strip()
+    if value not in _REVIEW_AGE_PROFILES:
+        raise ConfigError("review_worker_age_profile must be 'under8', 'eight12' or 'teen'.")
+    return value
 
 
 def _parse_dns_servers(value, field):
@@ -274,6 +406,14 @@ class SupervisorConfig:
     host_guard_state_dir: Path | None = None
     host_guard_range_size: int = 65536
     host_guard_cgroup_backend: str = 'auto'
+    companion_interval_seconds: int = 30
+    package_reporting_enabled: bool = False
+    package_gate_data_dir: Path | None = None
+    package_gate_workspace_id: str = 'default'
+    review_worker_enabled: bool = False
+    review_worker_command: tuple[str, ...] = ('python3', 'main.py')
+    review_worker_timeout_seconds: int = 30
+    review_worker_age_profile: str = 'eight12'
 
     def __post_init__(self):
         if not isinstance(self.workspace_public_id, str) or not PUBLIC_ID_PATTERN.match(self.workspace_public_id):
@@ -383,6 +523,46 @@ class SupervisorConfig:
             )
         object.__setattr__(self, 'host_guard_state_dir', host_guard_state_dir)
 
+        if not isinstance(self.package_reporting_enabled, bool):
+            raise ConfigError('package_reporting_enabled must be a boolean.')
+        if not isinstance(self.review_worker_enabled, bool):
+            raise ConfigError('review_worker_enabled must be a boolean.')
+        object.__setattr__(
+            self, 'companion_interval_seconds',
+            _parse_bounded_int(
+                self.companion_interval_seconds, 'companion_interval_seconds', 5, 3600,
+            ),
+        )
+        gate_data_dir = _existing_directory_path(
+            self.package_gate_data_dir, 'package_gate_data_dir',
+        )
+        if self.package_reporting_enabled and gate_data_dir is None:
+            raise ConfigError(
+                'package_gate_data_dir is required when package_reporting is enabled.',
+            )
+        object.__setattr__(self, 'package_gate_data_dir', gate_data_dir)
+        object.__setattr__(
+            self, 'package_gate_workspace_id',
+            _validate_gate_workspace(self.package_gate_workspace_id),
+        )
+        object.__setattr__(
+            self, 'review_worker_command',
+            _parse_review_command(self.review_worker_command),
+        )
+        object.__setattr__(
+            self, 'review_worker_timeout_seconds',
+            _parse_bounded_int(
+                self.review_worker_timeout_seconds,
+                'review_worker_timeout_seconds',
+                1,
+                300,
+            ),
+        )
+        object.__setattr__(
+            self, 'review_worker_age_profile',
+            _validate_age_profile(self.review_worker_age_profile),
+        )
+
     @classmethod
     def from_values(cls, *, server_url=None, workspace_public_id=None, token=None, token_file=None,
                     state_dir=None, workspaces_root=None, images_file=None, image_trusted_keys_file=None,
@@ -394,6 +574,11 @@ class SupervisorConfig:
                     net_dns_servers=None, net_enforce_state_dir=None,
                     host_guard_enabled=None, host_guard_state_dir=None,
                     host_guard_range_size=None, host_guard_cgroup_backend=None,
+                    companion_interval_seconds=None, package_reporting_enabled=None,
+                    package_gate_data_dir=None, package_gate_workspace_id=None,
+                    review_worker_enabled=None, review_worker_command=None,
+                    review_worker_timeout_seconds=None,
+                    review_worker_age_profile=None,
                     env=None):
         env = os.environ if env is None else env
         server_url = server_url or env.get('GUARDIAN_SUPERVISOR_SERVER_URL')
@@ -452,6 +637,47 @@ class SupervisorConfig:
             host_guard_cgroup_backend = (
                 env.get('GUARDIAN_SUPERVISOR_HOST_GUARD_CGROUP_BACKEND') or 'auto'
             )
+        if companion_interval_seconds is None:
+            raw_companion_interval = env.get('GUARDIAN_SUPERVISOR_COMPANION_INTERVAL')
+            if raw_companion_interval not in (None, ''):
+                companion_interval_seconds = raw_companion_interval
+        if package_reporting_enabled is None:
+            raw_package_reporting = env.get('GUARDIAN_SUPERVISOR_PACKAGE_REPORTING')
+            package_reporting_enabled = (
+                False if raw_package_reporting is None
+                else _parse_bool(
+                    raw_package_reporting, 'GUARDIAN_SUPERVISOR_PACKAGE_REPORTING',
+                )
+            )
+        if package_gate_data_dir is None:
+            package_gate_data_dir = env.get('GUARDIAN_SUPERVISOR_PACKAGE_GATE_DATA')
+        if package_gate_workspace_id is None:
+            package_gate_workspace_id = (
+                env.get('GUARDIAN_SUPERVISOR_PACKAGE_GATE_WORKSPACE') or 'default'
+            )
+        if review_worker_enabled is None:
+            raw_review_worker = env.get('GUARDIAN_SUPERVISOR_REVIEW_WORKER')
+            review_worker_enabled = (
+                False if raw_review_worker is None
+                else _parse_bool(
+                    raw_review_worker, 'GUARDIAN_SUPERVISOR_REVIEW_WORKER',
+                )
+            )
+        if review_worker_command is None:
+            review_worker_command = (
+                env.get('GUARDIAN_SUPERVISOR_REVIEW_WORKER_COMMAND')
+                or ('python3', 'main.py')
+            )
+        if review_worker_timeout_seconds is None:
+            raw_review_timeout = env.get('GUARDIAN_SUPERVISOR_REVIEW_WORKER_TIMEOUT')
+            if raw_review_timeout not in (None, ''):
+                review_worker_timeout_seconds = raw_review_timeout
+        if review_worker_age_profile is None:
+            raw_review_age = env.get(
+                'GUARDIAN_SUPERVISOR_REVIEW_WORKER_AGE_PROFILE',
+            )
+            if raw_review_age not in (None, ''):
+                review_worker_age_profile = raw_review_age
         if state_dir is None:
             state_dir = '~/.local/state/guardian-workspace-supervisor'
         if workspaces_root is None:
@@ -501,4 +727,29 @@ class SupervisorConfig:
                 65536 if host_guard_range_size is None else host_guard_range_size
             ),
             host_guard_cgroup_backend=host_guard_cgroup_backend,
+            companion_interval_seconds=(
+                30 if companion_interval_seconds is None else companion_interval_seconds
+            ),
+            package_reporting_enabled=(
+                False if package_reporting_enabled is None else package_reporting_enabled
+            ),
+            package_gate_data_dir=package_gate_data_dir,
+            package_gate_workspace_id=package_gate_workspace_id or 'default',
+            review_worker_enabled=(
+                False if review_worker_enabled is None else review_worker_enabled
+            ),
+            review_worker_command=(
+                ('python3', 'main.py')
+                if review_worker_command is None else review_worker_command
+            ),
+            review_worker_timeout_seconds=(
+                30
+                if review_worker_timeout_seconds is None
+                else review_worker_timeout_seconds
+            ),
+            review_worker_age_profile=(
+                'eight12'
+                if review_worker_age_profile is None
+                else review_worker_age_profile
+            ),
         )

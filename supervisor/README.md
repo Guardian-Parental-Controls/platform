@@ -244,6 +244,96 @@ user-facing export copy yet. Restore covers project files only; the environment
 directory and container image state are not snapshotted or restored. The
 schedule only advances when the supervisor is running and polling.
 
+## Optional companion services: package reporting and review worker
+
+Both companions are disabled by default so the core lifecycle behavior is
+unchanged unless explicitly configured. They run from `WorkspaceSupervisor.tick()`
+after the workspace state report and before the local audit queue is flushed,
+only while the control plane is online (`GET /state` succeeded or cached
+offline mode is not active). They never change workspace lifecycle state,
+policy, or reconciliation results; the `tick()` result keys are unchanged.
+Each run is rate-limited by `companion_interval_seconds` (default `30`,
+validated `5..3600`), persisted in local supervisor metadata, and every
+executed run records one local audit event with `event_type='companion'`
+(`action='package_reporting'` or `action='review_worker'`, outcome `applied`
+or `failed`). Diagnostics are bounded and the bearer token is never included.
+
+Enable package gate decision reporting with `--package-reporting` and
+`--package-gate-data-dir PATH` (an existing real directory readable/writable
+by the supervisor user; `/gate.sqlite3` is opened read/write, or created in
+schema form on first sync), optionally `--package-gate-workspace ID`
+(default `default`). Matching environment variables are
+`GUARDIAN_SUPERVISOR_PACKAGE_REPORTING`,
+`GUARDIAN_SUPERVISOR_PACKAGE_GATE_DATA` and
+`GUARDIAN_SUPERVISOR_PACKAGE_GATE_WORKSPACE`. Each run opens
+`guardian_package_gate.storage.Storage` on `gate.sqlite3`, constructs
+`SupervisorPackageReporter` for the supervisor URL/workspace/token, and calls
+`sync_decisions(storage, reporter, package_gate_workspace_id, limit=100)`.
+It only reads the local package-gate decision DB and submits reports over the
+supervisor API; it never executes package code.
+
+Enable the dynamic review-analysis companion with `--review-worker`. Optional
+flags are `--review-worker-command "python3 main.py"` (argv-only, parsed
+without a shell and restricted to the review runner's allow-list: `python3`
+plus a relative `.py` script, no shell metacharacters), `--review-worker-timeout`
+(default `30`, validated `1..300` at configuration; the review runner itself
+requires `5..120` and an out-of-range value is reported as a companion failure
+without touching reviews), and `--review-worker-age-profile under8|eight12|teen`
+(default `eight12`). Matching environment variables are
+`GUARDIAN_SUPERVISOR_REVIEW_WORKER`,
+`GUARDIAN_SUPERVISOR_REVIEW_WORKER_COMMAND`,
+`GUARDIAN_SUPERVISOR_REVIEW_WORKER_TIMEOUT` and
+`GUARDIAN_SUPERVISOR_REVIEW_WORKER_AGE_PROFILE`; the shared interval is
+`--companion-interval` / `GUARDIAN_SUPERVISOR_COMPANION_INTERVAL`.
+
+Each review-worker run polls `list_reviews()`, considers only reviews whose
+status is `allowed`, `needs_parent_review` or `blocked` and whose serialized
+record has no `dynamic_analysis`, and analyzes at most three per tick. Reviews
+with an existing `dynamic_analysis` or already recorded in the bounded
+(200-entry) processed-id local metadata are skipped. It requires the workspace
+project directory to exist and the configured script path to be present in it,
+then invokes `ReviewAnalysisWorker.analyze_review` with the current workspace
+project directory, configured command/timeout and age profile, attaching the
+bounded advisory payload through the supervisor review API. A missing project
+or script is a clean skip; runner failures are recorded by the existing worker
+as failed advisory evidence, and unexpected bridge/worker errors are audited as
+non-fatal `companion` failures. Analysis never changes the review outcome or
+workspace lifecycle, and failed processing is not marked as processed so it can
+be retried.
+
+Honest limits of the companion wiring:
+
+- **Review snapshots are not stored by the control plane.** The control plane
+  stores review metadata, not the project file snapshot from the original
+  review request. The worker therefore analyzes the current workspace project
+  directory using the configured command; it is not a historical snapshot of
+  what was requested at review creation time.
+- **Review analysis requires the current project layout.** If the workspace
+  project directory or configured script is missing (for example before launch
+  or after clean reset), the companion skips instead of fabricating evidence.
+  It also relies on the review runner's runtime (`podman`/configured tools and
+  local image) exactly as the standalone worker does; no separate sandbox is
+  created by the supervisor.
+- **Package gate storage is a local shared path.** Reporting reads whichever
+  package gate SQLite database is mounted/configured at
+  `package_gate_data_dir`; the supervisor does not run the package gate service,
+  provision the path, or synchronize decisions from any other location.
+- **No arbitrary shell or package execution.** The companion command is a
+  validated argv list run by the review runner service; configuration rejects
+  shell strings, non-`python3` interpreters, absolute/traversing script paths
+  and unsupported arguments. Package reporting never imports or executes
+  package artifacts.
+- **Failures are non-fatal and rate-limited.** Network, storage, import or
+  worker errors append a bounded local `companion` failure audit event and are
+  otherwise ignored by reconciliation; the failed run still counts against the
+  companion interval. Offline ticks skip both companions entirely.
+
+Preflight adds informational/failing checks when companions are enabled:
+`package_reporting` verifies the gate data directory is readable/writable and
+any existing `gate.sqlite3` opens as SQLite; `review_worker` verifies the
+review-runner sibling package is importable and reports the validated argv
+command. Disabled companions are reported as warnings.
+
 ## Explicit limitations of this increment
 
 Do **not** describe this as complete isolation or as making a workspace "safe".
@@ -278,7 +368,9 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
 - Package reports and review requests can be submitted through the loopback
   services (`guardian-package-gate`, `guardian-review-runner`,
   `guardian-transfer`, `guardian-viewer`) or `scripts/workspace_simulator.py`;
-  the supervisor daemon does not embed a package/review queue.
+  the supervisor daemon does not embed a package/review queue, only the
+  optional opt-in companion loops described above (package decision reporting
+  and one-shot review dynamic analysis, both disabled by default).
 - The child viewer (`platform/viewer`) is a separate local web shell that
   talks to the supervisor API; it is not a remote desktop or display
   transport and is not started by the supervisor.

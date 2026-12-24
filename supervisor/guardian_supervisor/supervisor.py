@@ -10,6 +10,7 @@ from pathlib import Path
 from ._siblings import ensure_sibling_packages
 from .api import WorkspaceApiClient
 from .audit import LocalAuditStore
+from .companions import CompanionWorkers, sanitize_companion_text
 from .errors import (  # noqa: F401  (ApiError used by callers/tests)
     ApiError,
     BoundaryError,
@@ -131,7 +132,8 @@ class _RuntimeAdapter:
 class WorkspaceSupervisor:
     def __init__(self, config, *, api=None, runtime=None, store=None, paths=None,
                  images=None, snapshots=None, gateway=None, clock=None, sleeper=None,
-                 vm_runtime=None, vm_images=None, net_enforcer=None, host_guard=None):
+                 vm_runtime=None, vm_images=None, net_enforcer=None, host_guard=None,
+                 companions=None):
         self.config = config
         self.log = logging.getLogger('guardian_supervisor')
         self.api = api or WorkspaceApiClient(
@@ -216,6 +218,7 @@ class WorkspaceSupervisor:
         self._last_report_at = None
         self._recovering = False
         self._offline = False
+        self.companions = companions
         self.public_id = config.workspace_public_id
 
     # ------------------------------------------------------------------ key
@@ -1683,6 +1686,7 @@ class WorkspaceSupervisor:
             self._failure_detail = detail
             state, detail, ack_revision = 'error', detail, None
         reported = self._report(state, detail, ack_revision, bootstrap)
+        self._run_companions()
         flushed = 0 if self._offline else self.flush_audit()
         return {
             'state': state,
@@ -1691,6 +1695,79 @@ class WorkspaceSupervisor:
             'reported': reported,
             'flushed_events': flushed,
         }
+
+    def _companion_enabled(self):
+        return bool(
+            getattr(self.config, 'package_reporting_enabled', False)
+            or getattr(self.config, 'review_worker_enabled', False)
+        )
+
+    def _record_companion_failure(self, action, exc):
+        message = sanitize_companion_text(
+            self.config, f'{type(exc).__name__}: {exc}', limit=500,
+        )
+        try:
+            self.store.append_event(
+                event_type='companion',
+                action=action,
+                actor='supervisor',
+                outcome='failed',
+                target=self.public_id,
+                data={
+                    'detail': message,
+                    'error_type': type(exc).__name__[:80],
+                },
+                occurred_at=utc_now(),
+            )
+        except Exception:  # noqa: BLE001 - companion failures stay non-fatal
+            self.log.exception('Could not append companion failure audit event')
+
+    def _run_companions(self):
+        """Run optional companion services without affecting workspace state."""
+        if not self._companion_enabled() or self._offline:
+            return
+        package_enabled = bool(
+            getattr(self.config, 'package_reporting_enabled', False)
+        )
+        review_enabled = bool(
+            getattr(self.config, 'review_worker_enabled', False)
+        )
+        if self.companions is None:
+            try:
+                self.companions = CompanionWorkers(
+                    self.config, self.store, self.paths,
+                )
+            except Exception as exc:  # noqa: BLE001 - companion init boundary
+                self.log.warning('Companion services could not be initialized: %s', exc)
+                if package_enabled:
+                    self._record_companion_failure('package_reporting', exc)
+                if review_enabled:
+                    self._record_companion_failure('review_worker', exc)
+                return
+        if package_enabled:
+            runner = getattr(self.companions, 'run_package_reporting', None)
+            if callable(runner):
+                try:
+                    runner(self.api, self.public_id, self.config.token)
+                except Exception as exc:  # noqa: BLE001 - companion non-fatal
+                    self.log.warning('Package reporting companion failed: %s', exc)
+                    self._record_companion_failure('package_reporting', exc)
+            else:
+                self._record_companion_failure(
+                    'package_reporting', RuntimeError('companion missing package reporting'),
+                )
+        if review_enabled:
+            runner = getattr(self.companions, 'run_review_worker', None)
+            if callable(runner):
+                try:
+                    runner(self.api, self.public_id, self.config.token)
+                except Exception as exc:  # noqa: BLE001 - companion non-fatal
+                    self.log.warning('Review worker companion failed: %s', exc)
+                    self._record_companion_failure('review_worker', exc)
+            else:
+                self._record_companion_failure(
+                    'review_worker', RuntimeError('companion missing review worker'),
+                )
 
     def flush_audit(self):
         self.ensure_signing_key()

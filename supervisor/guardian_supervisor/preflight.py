@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -138,6 +139,60 @@ def _default_host_guard_probe(config):
         backend=config.host_guard_cgroup_backend,
     ))
     return guard.preflight()
+
+
+def _probe_package_reporting(config):
+    data_dir = config.package_gate_data_dir
+    if data_dir is None:
+        raise RuntimeError('Package gate data directory is not configured.')
+    path = Path(data_dir)
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise RuntimeError('Package gate data directory is not accessible.') from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise RuntimeError('Package gate data directory must be a real directory.')
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise RuntimeError('Package gate data directory is not readable/writable.')
+    db_path = path / 'gate.sqlite3'
+    if not os.path.lexists(db_path):
+        return (
+            'Package gate data directory is writable; gate.sqlite3 is not '
+            'present yet and will be created on first sync.'
+        )
+    try:
+        db_info = db_path.lstat()
+    except OSError as exc:
+        raise RuntimeError('Package gate SQLite database is not accessible.') from exc
+    if stat.S_ISLNK(db_info.st_mode) or not stat.S_ISREG(db_info.st_mode):
+        raise RuntimeError('Package gate SQLite database must be a regular file.')
+    if not os.access(db_path, os.R_OK | os.W_OK):
+        raise RuntimeError('Package gate SQLite database is not readable/writable.')
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=2.0)
+        try:
+            conn.execute('SELECT name FROM sqlite_master LIMIT 1').fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise RuntimeError(f'Package gate SQLite database is not usable: {exc}') from exc
+    return 'Package gate data directory and SQLite database are readable/writable.'
+
+
+def _probe_review_worker_package(config):
+    try:
+        ensure_sibling_packages()
+        import guardian_review_runner.worker  # noqa: F401
+    except Exception as exc:  # noqa: BLE001 - optional companion preflight probe
+        raise RuntimeError(
+            f'Review worker package is not importable: {type(exc).__name__}: {exc}'
+        ) from exc
+    command = ' '.join(config.review_worker_command)
+    return (
+        'Review worker package is importable; configured argv-only command '
+        f'is {command!r} (timeout {config.review_worker_timeout_seconds}s, '
+        f'age profile {config.review_worker_age_profile}).'
+    )
 
 
 def run_preflight(
@@ -460,6 +515,32 @@ def run_preflight(
         checks.append(_check(
             'workspace_gateway', True,
             'No gateway admin URL is configured; gateway policy/audit sync is disabled.',
+            status='warn',
+        ))
+
+    if config.package_reporting_enabled:
+        try:
+            detail = _probe_package_reporting(config)
+            checks.append(_check('package_reporting', True, detail))
+        except RuntimeError as exc:
+            checks.append(_check('package_reporting', False, str(exc)))
+    else:
+        checks.append(_check(
+            'package_reporting', True,
+            'Package gate reporting companion is disabled.',
+            status='warn',
+        ))
+
+    if config.review_worker_enabled:
+        try:
+            detail = _probe_review_worker_package(config)
+            checks.append(_check('review_worker', True, detail))
+        except RuntimeError as exc:
+            checks.append(_check('review_worker', False, str(exc)))
+    else:
+        checks.append(_check(
+            'review_worker', True,
+            'Review dynamic-analysis companion is disabled.',
             status='warn',
         ))
 

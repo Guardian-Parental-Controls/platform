@@ -1,4 +1,5 @@
-"""Make the sibling ``vm_runtime``, ``net_enforce`` and ``host_guard`` packages importable.
+"""Make sibling ``vm_runtime``, ``net_enforce``, ``host_guard``,
+``review_runner`` and ``package_gate`` packages importable.
 
 The supervisor can be run directly from a checkout with ``PYTHONPATH=supervisor``
 before the sibling packages are installed into the environment. When they sit
@@ -11,7 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_SIBLINGS = ('vm_runtime', 'net_enforce', 'host_guard')
+_SIBLINGS = ('vm_runtime', 'net_enforce', 'host_guard', 'review_runner', 'package_gate')
 
 
 def ensure_sibling_packages():
