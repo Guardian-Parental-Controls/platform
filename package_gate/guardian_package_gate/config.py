@@ -7,6 +7,7 @@ whose URL is still checked against this configured origin allowlist.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,6 +17,10 @@ from .errors import ConfigError
 DEFAULT_PYPI_SIMPLE_URL = "https://pypi.org/simple"
 DEFAULT_NPM_REGISTRY_URL = "https://registry.npmjs.org"
 DEFAULT_PYPI_FILES_ORIGIN = "https://files.pythonhosted.org"
+_APT_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_APT_ARCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
+_APT_COMPONENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def origin_of(url: str) -> str:
@@ -64,6 +69,16 @@ class GateConfig:
     data_dir: Path
     pypi_simple_url: str = DEFAULT_PYPI_SIMPLE_URL
     npm_registry_url: str = DEFAULT_NPM_REGISTRY_URL
+    # Optional Debian-style apt pull-through repository. Disabled by default.
+    apt_upstream_url: str | None = None
+    apt_distributions: tuple[str, ...] = ()
+    apt_architectures: tuple[str, ...] = ("amd64",)
+    apt_components: tuple[str, ...] = ("main",)
+    # Map "<suite>" or "<suite>/<Release|InRelease>" -> lowercase sha256 hex of
+    # the exact upstream Release/InRelease bytes. This is an operator-provided
+    # trust anchor; the gate does not verify OpenPGP signatures itself.
+    apt_trusted_release_sha256: dict[str, str] = field(default_factory=dict)
+    apt_require_trusted_release: bool = False
     extra_artifact_origins: tuple[str, ...] = ()
     allow_private_upstreams: bool = False
     timeout_seconds: float = 15.0
@@ -86,12 +101,73 @@ class GateConfig:
 
     pypi_identity: str = field(init=False)
     npm_identity: str = field(init=False)
+    apt_identity: str | None = field(init=False, default=None)
     allowed_origins: frozenset[str] = field(init=False)
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)
         self.pypi_simple_url = normalize_base_url(self.pypi_simple_url)
         self.npm_registry_url = normalize_base_url(self.npm_registry_url)
+        if self.apt_upstream_url is not None:
+            if not isinstance(self.apt_upstream_url, str) or not self.apt_upstream_url:
+                raise ConfigError("apt_upstream_url must be a URL string or None")
+            self.apt_upstream_url = normalize_base_url(self.apt_upstream_url)
+
+        def _normalize_labels(name: str, values, pattern, *, max_items: int = 64):
+            if isinstance(values, str) or not isinstance(values, (list, tuple, set, frozenset)):
+                raise ConfigError(f"{name} must be a sequence of strings")
+            labels = []
+            for value in values:
+                if not isinstance(value, str) or not pattern.match(value):
+                    raise ConfigError(f"{name} contains an invalid value")
+                if value in {".", ".."}:
+                    raise ConfigError(f"{name} contains an invalid value")
+                if value not in labels:
+                    labels.append(value)
+            if len(labels) > max_items:
+                raise ConfigError(f"{name} has too many entries")
+            return tuple(labels)
+
+        self.apt_distributions = _normalize_labels(
+            "apt_distributions", self.apt_distributions, _APT_LABEL_RE
+        )
+        self.apt_architectures = _normalize_labels(
+            "apt_architectures", self.apt_architectures, _APT_ARCH_RE
+        )
+        self.apt_components = _normalize_labels(
+            "apt_components", self.apt_components, _APT_COMPONENT_RE
+        )
+        if self.apt_upstream_url is not None:
+            if not self.apt_distributions:
+                raise ConfigError("apt_distributions is required when apt_upstream_url is set")
+            if not self.apt_architectures:
+                raise ConfigError("apt_architectures must not be empty")
+            if not self.apt_components:
+                raise ConfigError("apt_components must not be empty")
+        if not isinstance(self.apt_trusted_release_sha256, dict):
+            raise ConfigError("apt_trusted_release_sha256 must be a mapping")
+        trusted_releases: dict[str, str] = {}
+        for key, value in self.apt_trusted_release_sha256.items():
+            if not isinstance(key, str) or not key or len(key) > 200:
+                raise ConfigError("invalid apt trusted release key")
+            parts = key.split("/")
+            if (
+                key.startswith("/")
+                or "\\" in key
+                or "\x00" in key
+                or len(parts) not in {1, 2}
+                or not _APT_LABEL_RE.match(parts[0])
+                or (len(parts) == 2 and parts[1] not in {"Release", "InRelease"})
+            ):
+                raise ConfigError("invalid apt trusted release key")
+            if self.apt_distributions and parts[0] not in self.apt_distributions:
+                raise ConfigError("apt trusted release key is not a configured distribution")
+            if not isinstance(value, str) or not _SHA256_RE.match(value):
+                raise ConfigError("apt trusted release hashes must be lowercase sha256 hex")
+            trusted_releases[key] = value
+        self.apt_trusted_release_sha256 = trusted_releases
+        if not isinstance(self.apt_require_trusted_release, bool):
+            raise ConfigError("apt_require_trusted_release must be true or false")
         if isinstance(self.timeout_seconds, bool) or not isinstance(self.timeout_seconds, (int, float)) or self.timeout_seconds <= 0:
             raise ConfigError("timeout_seconds must be a positive number")
         for name in (
@@ -135,6 +211,9 @@ class GateConfig:
         pypi_origin = origin_of(self.pypi_simple_url)
         npm_origin = origin_of(self.npm_registry_url)
         origins = {pypi_origin, npm_origin}
+        apt_origin = origin_of(self.apt_upstream_url) if self.apt_upstream_url else None
+        if apt_origin is not None:
+            origins.add(apt_origin)
         for origin in self.extra_artifact_origins:
             origins.add(origin_of(origin))
 
@@ -147,6 +226,7 @@ class GateConfig:
         self.allowed_origins = frozenset(origins)
         self.pypi_identity = f"pypi:{self.pypi_simple_url}"
         self.npm_identity = f"npm:{self.npm_registry_url}"
+        self.apt_identity = f"apt:{self.apt_upstream_url}" if self.apt_upstream_url else None
 
         if not self.allow_private_upstreams:
             for origin in self.allowed_origins:

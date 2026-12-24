@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     policy_version INTEGER,
     advisory_version TEXT,
     is_rescan INTEGER NOT NULL DEFAULT 0,
+    provenance_json TEXT,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_decisions_workspace ON decisions(workspace_id, created_at);
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS inventory (
     advisory_ids_json TEXT NOT NULL DEFAULT '[]',
     malicious_ids_json TEXT NOT NULL DEFAULT '[]',
     last_decision_id INTEGER,
+    provenance_json TEXT,
     installed_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, ecosystem, name)
@@ -150,7 +152,24 @@ class Storage:
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.executescript(SCHEMA)
+            self._migrate_columns()
             self._conn.commit()
+
+    def _migrate_columns(self) -> None:
+        """Add columns introduced after the initial schema to legacy DBs."""
+
+        migrations = {
+            "decisions": ("provenance_json",),
+            "inventory": ("provenance_json",),
+        }
+        for table, columns in migrations.items():
+            existing = {
+                row[1]
+                for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            for column in columns:
+                if column not in existing:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
 
     def close(self) -> None:
         with self._lock:
@@ -180,14 +199,15 @@ class Storage:
         findings = record.get("findings")
         remediation = record.get("remediation")
         now = record.get("created_at") or now_iso()
+        provenance = record.get("provenance")
         cursor = self._execute(
             """
             INSERT INTO decisions(
                 workspace_id, request_id, ecosystem, name, version, source, source_verified,
                 artifact_digest, filename, upstream_identity, scan_status, cached, verdict,
                 reason_code, explanation, findings_json, remediation_json, policy_version,
-                advisory_version, is_rescan, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                advisory_version, is_rescan, provenance_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["workspace_id"],
@@ -210,6 +230,7 @@ class Storage:
                 record.get("policy_version"),
                 record.get("advisory_version"),
                 1 if record.get("is_rescan") else 0,
+                canonical_json(provenance) if isinstance(provenance, dict) and provenance else None,
                 now,
             ),
         )
@@ -246,6 +267,7 @@ class Storage:
         data["is_rescan"] = bool(data.get("is_rescan"))
         data["findings"] = _json_loads(data.pop("findings_json", None), {})
         data["remediation"] = _json_loads(data.pop("remediation_json", None), None)
+        data["provenance"] = _json_loads(data.pop("provenance_json", None), {}) or {}
         return data
 
     # -- inventory --------------------------------------------------------
@@ -274,6 +296,7 @@ class Storage:
         data = dict(row)
         data["advisory_ids"] = _json_loads(data.pop("advisory_ids_json", "[]"), [])
         data["malicious_ids"] = _json_loads(data.pop("malicious_ids_json", "[]"), [])
+        data["provenance"] = _json_loads(data.pop("provenance_json", None), {}) or {}
         return data
 
     def upsert_inventory(
@@ -288,14 +311,19 @@ class Storage:
         advisory_ids: list[str],
         malicious_ids: list[str],
         last_decision_id: int,
+        provenance: dict | None = None,
     ) -> dict:
         now = now_iso()
+        provenance_json = (
+            canonical_json(provenance) if isinstance(provenance, dict) and provenance else None
+        )
         self._execute(
             """
             INSERT INTO inventory(
                 workspace_id, ecosystem, name, version, artifact_digest, status,
-                advisory_ids_json, malicious_ids_json, last_decision_id, installed_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                advisory_ids_json, malicious_ids_json, last_decision_id, provenance_json,
+                installed_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(workspace_id, ecosystem, name) DO UPDATE SET
                 version=excluded.version,
                 artifact_digest=excluded.artifact_digest,
@@ -303,6 +331,7 @@ class Storage:
                 advisory_ids_json=excluded.advisory_ids_json,
                 malicious_ids_json=excluded.malicious_ids_json,
                 last_decision_id=excluded.last_decision_id,
+                provenance_json=COALESCE(excluded.provenance_json, inventory.provenance_json),
                 updated_at=excluded.updated_at
             """,
             (
@@ -315,6 +344,7 @@ class Storage:
                 canonical_json(sorted(set(advisory_ids))),
                 canonical_json(sorted(set(malicious_ids))),
                 last_decision_id,
+                provenance_json,
                 now,
                 now,
             ),
@@ -329,20 +359,25 @@ class Storage:
         name: str,
         decision_id: int,
         malicious_ids: list[str],
+        provenance: dict | None = None,
     ) -> dict | None:
         existing = self.get_inventory_item(workspace_id, ecosystem, name)
         if existing is None:
             return None
         now = now_iso()
+        provenance_json = (
+            canonical_json(provenance) if isinstance(provenance, dict) and provenance else None
+        )
         self._execute(
             """
             UPDATE inventory SET status='malicious', malicious_ids_json=?, last_decision_id=?,
-                updated_at=?
+                provenance_json=COALESCE(?, provenance_json), updated_at=?
             WHERE workspace_id=? AND ecosystem=? AND name=?
             """,
             (
                 canonical_json(sorted(set(malicious_ids))),
                 decision_id,
+                provenance_json,
                 now,
                 workspace_id,
                 ecosystem,

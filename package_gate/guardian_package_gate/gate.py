@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 from pathlib import Path
 from urllib.parse import quote
 
+from .apt import (
+    check_release_trust,
+    decompress_packages,
+    parse_metadata_request,
+    parse_packages,
+    parse_pool_request,
+    parse_release,
+    parse_release_checksums,
+    release_text,
+    verify_release_checksum,
+)
 from .archive_safety import inspect_archive, is_archive_filename
 from .cache import ContentCache
-from .config import GateConfig
+from .config import GateConfig, origin_of
 from .ecosystems import (
     ProtocolError,
     validate_npm_package,
@@ -22,6 +35,7 @@ from .ecosystems import (
     rewrite_pypi_root,
 )
 from .errors import (
+    AptDenied,
     ArchiveLimitError,
     CacheCapacityError,
     FeedUnavailable,
@@ -47,6 +61,7 @@ from .upstream import UpstreamClient
 from .util import (
     SUPPORTED_HASH_ALGORITHMS,
     ExpectedHash,
+    canonical_json,
     now_iso,
     safe_filename,
     validate_digest,
@@ -54,6 +69,85 @@ from .util import (
 )
 
 log = logging.getLogger("guardian_package_gate")
+GATE_VERSION = "0.2.0"
+
+
+def _strip_url(url) -> str | None:
+    if not isinstance(url, str) or not url:
+        return None
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parsed = urlsplit(url)
+        if not parsed.scheme or not parsed.netloc:
+            return None
+        return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+    except ValueError:
+        return None
+
+
+def build_provenance(
+    *,
+    ecosystem: str,
+    name: str,
+    version: str,
+    artifact_sha256: str | None,
+    upstream_identity: str | None = None,
+    upstream_url: str | None = None,
+    source: str | None = None,
+    source_verified: bool = False,
+    signature_verified: bool = False,
+    feed: dict | None = None,
+    scanner_engine: str | None = None,
+    scanner_status: str | None = None,
+    cached: bool = False,
+    is_rescan: bool = False,
+    checks: dict | None = None,
+    upstream_provenance: dict | None = None,
+) -> dict:
+    """Build deterministic provenance metadata attached to decisions/events."""
+
+    origin = None
+    if isinstance(upstream_url, str) and upstream_url:
+        try:
+            origin = origin_of(upstream_url)
+        except Exception:
+            origin = None
+    feed_data = dict(feed or {})
+    provenance = {
+        "gate": "guardian_package_gate",
+        "gate_version": GATE_VERSION,
+        "ecosystem": ecosystem,
+        "name": name,
+        "requested_version": version,
+        "artifact_sha256": artifact_sha256,
+        "artifact_digest": f"sha256:{artifact_sha256}" if artifact_sha256 else None,
+        "source": source,
+        "source_verified": bool(source_verified),
+        "upstream": {
+            "identity": upstream_identity,
+            "origin": origin,
+            "url": _strip_url(upstream_url),
+        },
+        "feed": {
+            "advisory_version": feed_data.get("advisory_version"),
+            "malicious_version": feed_data.get("malicious_version"),
+            "version": feed_data.get("version"),
+            "available": feed_data.get("available"),
+            "signed_feed": feed_data.get("signed_feed"),
+        },
+        "scanner": {
+            "engine": scanner_engine,
+            "status": scanner_status,
+        },
+        "signature_verified": bool(signature_verified),
+        "cached": bool(cached),
+        "is_rescan": bool(is_rescan),
+        "checks": dict(checks or {}),
+    }
+    if isinstance(upstream_provenance, dict) and upstream_provenance:
+        provenance["upstream"]["metadata"] = dict(upstream_provenance)
+    return provenance
 
 
 class Gate:
@@ -133,11 +227,45 @@ class Gate:
             self.storage.set_metadata("last_advisory_version", snapshot.advisory_version)
             self.storage.set_metadata("last_malicious_version", snapshot.malicious_version)
             self.storage.set_metadata("last_feed_version", snapshot.version)
+            if snapshot.feed_provenance:
+                self.storage.set_metadata(
+                    "last_feed_provenance", canonical_json(snapshot.feed_provenance)
+                )
             return snapshot.advisory_version, snapshot.version
         advisory = self.storage.get_metadata("last_advisory_version") or "unknown"
         malicious = self.storage.get_metadata("last_malicious_version") or "unknown"
         feed_version = self.storage.get_metadata("last_feed_version") or f"{advisory}+{malicious}"
         return advisory, feed_version
+
+    def _feed_provenance(
+        self, snapshot: FeedSnapshot | None, advisory_version: str, feed_version: str
+    ) -> dict:
+        if snapshot is not None:
+            result = {
+                "advisory_version": snapshot.advisory_version,
+                "malicious_version": snapshot.malicious_version,
+                "version": snapshot.version,
+                "available": True,
+            }
+            if snapshot.feed_provenance:
+                result["signed_feed"] = dict(snapshot.feed_provenance)
+            return result
+        malicious = self.storage.get_metadata("last_malicious_version") or "unknown"
+        result = {
+            "advisory_version": advisory_version,
+            "malicious_version": malicious,
+            "version": feed_version,
+            "available": False,
+        }
+        raw = self.storage.get_metadata("last_feed_provenance")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                result["signed_feed"] = parsed
+        return result
 
     def rescan(self, *, workspace_id: str | None = None, force: bool = False) -> dict:
         """Apply advisory/malicious feed versions to workspace inventory.
@@ -167,6 +295,9 @@ class Gate:
                     "auto_uninstall": False,
                 }
             allow_unscanned, policy_version = self.policy_state()
+            feed_prov = self._feed_provenance(
+                snapshot, snapshot.advisory_version, snapshot.version
+            )
             updated = []
             for item in self.storage.list_inventory(workspace_id):
                 if item["status"] == "unscanned" and item.get("artifact_digest") is None:
@@ -225,6 +356,11 @@ class Gate:
                     advisory_version=snapshot.advisory_version,
                     action="package.rescan",
                     is_rescan=True,
+                    feed_provenance=feed_prov,
+                    extra_checks={
+                        "rescan_feed_version": feed_version,
+                        "rescan": True,
+                    },
                 )
                 if digest and (
                     decision.verdict == "blocked" or decision.reason_code == "malicious_package"
@@ -331,6 +467,200 @@ class Gate:
             source_verified=self.config.upstream_source_verified,
         )
         return body, "application/json"
+
+    # -- apt pull-through ------------------------------------------------
+    def _apt_url(self, rel_path: str) -> str:
+        base = self.config.apt_upstream_url
+        if base is None:
+            raise AptDenied("apt support is not configured", status_code=404)
+        segments = rel_path.split("/")
+        quoted = "/".join(quote(segment, safe="-._~+:") for segment in segments)
+        return f"{base.rstrip('/')}/{quoted}"
+
+    def _apt_packages_limit(self) -> int:
+        return min(max(self.config.max_metadata_bytes * 4, 1024 * 1024), 64 * 1024 * 1024)
+
+    def _apt_fetch_release(self, suite: str) -> dict:
+        last_error = None
+        for filename in ("InRelease", "Release"):
+            rel_path = f"dists/{suite}/{filename}"
+            try:
+                response = self.upstream.fetch_metadata(self._apt_url(rel_path))
+            except UpstreamError as exc:
+                if exc.status_code == 404:
+                    last_error = exc
+                    continue
+                raise
+            body = response.body
+            trust = check_release_trust(
+                self.config, suite=suite, filename=filename, body=body
+            )
+            text = release_text(body, filename)
+            fields = parse_release(text)
+            parse_release_checksums(fields)
+            return {
+                "suite": suite,
+                "filename": filename,
+                "body": body,
+                "fields": fields,
+                "trust": trust,
+            }
+        if last_error is not None:
+            raise last_error
+        raise AptDenied("apt release metadata was not found", status_code=404)
+
+    def handle_apt_metadata(
+        self, rel_path: str, *, base_url: str | None = None
+    ) -> tuple[bytes, str]:
+        del base_url
+        self._auto_rescan()
+        if self.config.apt_upstream_url is None:
+            raise AptDenied("apt support is not configured", status_code=404)
+        info = parse_metadata_request(rel_path, self.config)
+        if info["kind"] == "release":
+            response = self.upstream.fetch_metadata(self._apt_url(rel_path))
+            body = response.body
+            check_release_trust(
+                self.config,
+                suite=info["suite"],
+                filename=info["filename"],
+                body=body,
+            )
+            text = release_text(body, info["filename"])
+            fields = parse_release(text)
+            parse_release_checksums(fields)
+            return body, "text/plain; charset=utf-8"
+        release = self._apt_fetch_release(info["suite"])
+        relative = (
+            f"{info['component']}/binary-{info['architecture']}/{info['filename']}"
+        )
+        response = self.upstream.fetch_metadata(self._apt_url(rel_path))
+        raw = response.body
+        verify_release_checksum(
+            release["fields"], relative_path=relative, data=raw, algorithm="sha256"
+        )
+        data = decompress_packages(
+            raw, info["filename"], max_bytes=self._apt_packages_limit()
+        )
+        parse_packages(data)
+        content_type = (
+            "application/gzip"
+            if info["filename"].endswith(".gz")
+            else "text/plain; charset=utf-8"
+        )
+        return raw, content_type
+
+    def _apt_lookup_package(self, rel_path: str, requested_component: str) -> dict | None:
+        for suite in self.config.apt_distributions:
+            try:
+                release = self._apt_fetch_release(suite)
+            except UpstreamError as exc:
+                if exc.status_code == 404:
+                    continue
+                raise
+            for component in self.config.apt_components:
+                for architecture in self.config.apt_architectures:
+                    raw = None
+                    packages_filename = None
+                    for candidate in ("Packages.gz", "Packages"):
+                        rel = (
+                            f"dists/{suite}/{component}/binary-{architecture}/{candidate}"
+                        )
+                        try:
+                            response = self.upstream.fetch_metadata(self._apt_url(rel))
+                        except UpstreamError as exc:
+                            if exc.status_code == 404:
+                                continue
+                            raise
+                        raw = response.body
+                        packages_filename = candidate
+                        break
+                    if raw is None:
+                        continue
+                    relative = f"{component}/binary-{architecture}/{packages_filename}"
+                    verification = verify_release_checksum(
+                        release["fields"],
+                        relative_path=relative,
+                        data=raw,
+                        algorithm="sha256",
+                    )
+                    data = decompress_packages(
+                        raw, packages_filename, max_bytes=self._apt_packages_limit()
+                    )
+                    packages = parse_packages(data)
+                    package = packages.get(rel_path)
+                    if package is None:
+                        continue
+                    if requested_component != component:
+                        continue
+                    return {
+                        "package": package,
+                        "suite": suite,
+                        "component": component,
+                        "architecture": architecture,
+                        "packages_file": relative,
+                        "packages_sha256": hashlib.sha256(raw).hexdigest(),
+                        "packages_verified_against_release": verification["verified"],
+                        "release": release,
+                    }
+        return None
+
+    def handle_apt_package(
+        self, rel_path: str, *, workspace_id: str = "default"
+    ) -> ArtifactResult:
+        self._validate_workspace_id(workspace_id)
+        if self.config.apt_upstream_url is None or self.config.apt_identity is None:
+            raise AptDenied("apt support is not configured", status_code=404)
+        info = parse_pool_request(rel_path, self.config)
+        located = self._apt_lookup_package(rel_path, info["component"])
+        if located is None:
+            raise AptDenied(
+                "apt package is not listed in configured metadata", status_code=404
+            )
+        package = located["package"]
+        expected: list[ExpectedHash] = [
+            ExpectedHash("sha256", package.sha256, "apt-packages")
+        ]
+        if package.sha512:
+            expected.append(ExpectedHash("sha512", package.sha512, "apt-packages"))
+        release = located["release"]
+        trust = release["trust"]
+        provenance_hint = {
+            "apt": {
+                "suite": located["suite"],
+                "component": located["component"],
+                "packages_architecture": located["architecture"],
+                "package_architecture": package.architecture,
+                "pool_path": package.filename,
+                "release_file": release["filename"],
+                "release_sha256": trust["release_sha256"],
+                "release_trusted": trust["release_trusted"],
+                "trusted_hash_key": trust["trusted_hash_key"],
+                "release_signature_verified": False,
+                "packages_file": located["packages_file"],
+                "packages_sha256": located["packages_sha256"],
+                "packages_verified_against_release": located[
+                    "packages_verified_against_release"
+                ],
+                "package_size": package.size,
+                "package_sha256": package.sha256,
+                "package_sha512": package.sha512,
+            }
+        }
+        request = ArtifactRequest(
+            ecosystem="apt",
+            name=package.name,
+            version=package.version,
+            filename=info["filename"],
+            upstream_identity=self.config.apt_identity,
+            upstream_url=self._apt_url(rel_path),
+            expected_hashes=tuple(expected),
+            source=self.config.apt_identity,
+            source_verified=bool(self.config.upstream_source_verified),
+            expected_size=package.size,
+            upstream_provenance=provenance_hint,
+        )
+        return self._evaluate_artifact(request, workspace_id)
 
     # -- artifact paths ---------------------------------------------------
     def handle_pypi_file(
@@ -479,6 +809,7 @@ class Gate:
         policy_version: int,
         advisory_version: str,
         action: str = "package.download",
+        feed_provenance: dict | None = None,
     ) -> ArtifactResult:
         decision = self._entry_to_decision(entry)
         findings = dict(entry.get("findings") or {})
@@ -502,7 +833,14 @@ class Gate:
             policy_version=policy_version,
             advisory_version=advisory_version,
             action=action,
+            request=request,
+            feed_provenance=feed_provenance,
+            extra_checks={
+                "cached_prior_decision": True,
+                "original_scan_status": entry["scan_status"],
+            },
         )
+        provenance = findings.get("provenance") or {}
         return ArtifactResult(
             decision=decision,
             decision_id=decision_id,
@@ -514,6 +852,7 @@ class Gate:
             findings=findings,
             remediation=decision.remediation,
             inventory=inventory,
+            provenance=provenance,
         )
 
     def _evaluate_artifact(self, request: ArtifactRequest, workspace_id: str) -> ArtifactResult:
@@ -526,6 +865,7 @@ class Gate:
             snapshot = None
             feed_error = "feed_unavailable"
         advisory_version, feed_version = self._current_versions(snapshot)
+        feed_prov = self._feed_provenance(snapshot, advisory_version, feed_version)
 
         hit = self._find_cached_entry(
             request,
@@ -542,6 +882,7 @@ class Gate:
                 workspace_id,
                 policy_version=policy_version,
                 advisory_version=advisory_version,
+                feed_provenance=feed_prov,
             )
 
         try:
@@ -588,6 +929,12 @@ class Gate:
                 policy_version=policy_version,
                 advisory_version=advisory_version,
                 action="package.download",
+                request=request,
+                feed_provenance=feed_prov,
+                extra_checks={
+                    "upstream_error": exc.code,
+                    "upstream_status": exc.status_code,
+                },
             )
             status = 404 if exc.status_code == 404 else 413 if reason == "artifact_too_large" else 502
             return ArtifactResult(
@@ -597,9 +944,64 @@ class Gate:
                 headers=self._headers_for(decision, None, cached=False),
                 findings=findings,
                 inventory=inventory,
+                provenance=findings.get("provenance") or {},
             )
 
         digest = quarantined.hashes["sha256"]
+        if request.expected_size is not None and quarantined.size != request.expected_size:
+            self._unlink_quarantine(quarantined.path)
+            detail = (
+                f"expected {request.expected_size} bytes, downloaded {quarantined.size} bytes"
+            )
+            decision = Decision(
+                verdict="held",
+                reason_code="size_mismatch",
+                explanation=(
+                    f"Artifact size verification failed ({detail}). "
+                    "The download was rejected and was not cached."
+                ),
+            )
+            findings = {
+                "size_mismatch": detail,
+                "expected_size": request.expected_size,
+                "actual_size": quarantined.size,
+                "scan_status": "failed",
+                "malicious": [],
+                "vulnerabilities": [],
+            }
+            decision_id, inventory = self._persist_decision(
+                workspace_id=workspace_id,
+                request_id=None,
+                ecosystem=request.ecosystem,
+                name=request.name,
+                version=request.version,
+                source=request.source,
+                source_verified=request.source_verified,
+                artifact_digest=digest,
+                filename=request.filename,
+                upstream_identity=request.upstream_identity,
+                scan_status="failed",
+                cached=False,
+                decision=decision,
+                findings=findings,
+                policy_version=policy_version,
+                advisory_version=advisory_version,
+                action="package.download",
+                request=request,
+                feed_provenance=feed_prov,
+                extra_checks={"size_mismatch": detail},
+            )
+            return ArtifactResult(
+                decision=decision,
+                decision_id=decision_id,
+                http_status=502,
+                digest=digest,
+                headers=self._headers_for(decision, digest, cached=False),
+                findings=findings,
+                inventory=inventory,
+                provenance=findings.get("provenance") or {},
+            )
+
         checked, matched, detail = verify_expected_hashes(
             quarantined.hashes, list(request.expected_hashes)
         )
@@ -637,6 +1039,9 @@ class Gate:
                 policy_version=policy_version,
                 advisory_version=advisory_version,
                 action="package.download",
+                request=request,
+                feed_provenance=feed_prov,
+                extra_checks={"hash_mismatch": detail},
             )
             return ArtifactResult(
                 decision=decision,
@@ -646,6 +1051,7 @@ class Gate:
                 headers=self._headers_for(decision, digest, cached=False),
                 findings=findings,
                 inventory=inventory,
+                provenance=findings.get("provenance") or {},
             )
 
         if quarantined.size > self.config.max_cache_bytes:
@@ -683,6 +1089,9 @@ class Gate:
                 policy_version=policy_version,
                 advisory_version=advisory_version,
                 action="package.download",
+                request=request,
+                feed_provenance=feed_prov,
+                extra_checks={"cache_capacity_exceeded": True},
             )
             return ArtifactResult(
                 decision=decision,
@@ -692,6 +1101,7 @@ class Gate:
                 headers=self._headers_for(decision, digest, cached=False),
                 findings=findings,
                 inventory=inventory,
+                provenance=findings.get("provenance") or {},
             )
 
         # A post-fetch cache lookup covers artifacts whose upstream metadata did
@@ -713,6 +1123,7 @@ class Gate:
                     workspace_id,
                     policy_version=policy_version,
                     advisory_version=advisory_version,
+                    feed_provenance=feed_prov,
                 )
 
         archive_summary = None
@@ -737,6 +1148,8 @@ class Gate:
                 findings = {
                     "archive_error": str(exc),
                     "scan_status": "failed",
+                    "signature_verified": bool(checked and matched),
+                    "source_verified": request.source_verified,
                     "malicious": [],
                     "vulnerabilities": [],
                 }
@@ -758,6 +1171,9 @@ class Gate:
                     policy_version=policy_version,
                     advisory_version=advisory_version,
                     action="package.download",
+                    request=request,
+                    feed_provenance=feed_prov,
+                    extra_checks={"archive_error": str(exc)},
                 )
                 return ArtifactResult(
                     decision=decision,
@@ -767,6 +1183,7 @@ class Gate:
                     headers=self._headers_for(decision, digest, cached=False),
                     findings=findings,
                     inventory=inventory,
+                    provenance=findings.get("provenance") or {},
                 )
 
         report: ScanReport
@@ -888,6 +1305,9 @@ class Gate:
                     policy_version=policy_version,
                     advisory_version=advisory_version,
                     action="package.download",
+                    request=request,
+                    feed_provenance=feed_prov,
+                    extra_checks={"cache_error": str(exc)},
                 )
                 return ArtifactResult(
                     decision=decision,
@@ -897,24 +1317,8 @@ class Gate:
                     headers=self._headers_for(decision, digest, cached=False),
                     findings=findings,
                     inventory=inventory,
+                    provenance=findings.get("provenance") or {},
                 )
-            self.storage.upsert_cache_entry(
-                digest=digest,
-                upstream_identity=request.upstream_identity,
-                policy_version=policy_version,
-                advisory_version=feed_version,
-                ecosystem=request.ecosystem,
-                name=request.name,
-                version=request.version,
-                filename=request.filename,
-                verdict=decision.verdict,
-                reason_code=decision.reason_code,
-                explanation=decision.explanation,
-                scan_status=report.status,
-                source_verified=request.source_verified,
-                findings=findings,
-                remediation=decision.remediation.to_dict() if decision.remediation else None,
-            )
             served_cached = decision.reason_code == "cached_prior_scan"
             decision_id, inventory = self._persist_decision(
                 workspace_id=workspace_id,
@@ -934,6 +1338,30 @@ class Gate:
                 policy_version=policy_version,
                 advisory_version=advisory_version,
                 action="package.download",
+                request=request,
+                feed_provenance=feed_prov,
+                extra_checks={
+                    "expected_hashes_checked": bool(checked),
+                    "expected_hashes_matched": bool(matched),
+                    "served_from_cache": bool(served_cached),
+                },
+            )
+            self.storage.upsert_cache_entry(
+                digest=digest,
+                upstream_identity=request.upstream_identity,
+                policy_version=policy_version,
+                advisory_version=feed_version,
+                ecosystem=request.ecosystem,
+                name=request.name,
+                version=request.version,
+                filename=request.filename,
+                verdict=decision.verdict,
+                reason_code=decision.reason_code,
+                explanation=decision.explanation,
+                scan_status=report.status,
+                source_verified=request.source_verified,
+                findings=findings,
+                remediation=decision.remediation.to_dict() if decision.remediation else None,
             )
             return ArtifactResult(
                 decision=decision,
@@ -946,6 +1374,7 @@ class Gate:
                 findings=findings,
                 remediation=decision.remediation,
                 inventory=inventory,
+                provenance=findings.get("provenance") or {},
             )
 
         self._unlink_quarantine(quarantined.path)
@@ -970,6 +1399,12 @@ class Gate:
             policy_version=policy_version,
             advisory_version=advisory_version,
             action="package.download",
+            request=request,
+            feed_provenance=feed_prov,
+            extra_checks={
+                "expected_hashes_checked": bool(checked),
+                "expected_hashes_matched": bool(matched),
+            },
         )
         return ArtifactResult(
             decision=decision,
@@ -980,6 +1415,7 @@ class Gate:
             findings=findings,
             remediation=decision.remediation,
             inventory=inventory,
+            provenance=findings.get("provenance") or {},
         )
 
     def evaluate_unscanned(
@@ -1027,7 +1463,8 @@ class Gate:
             snapshot = self._snapshot()
         except FeedUnavailable:
             snapshot = None
-        advisory_version, _feed_version = self._current_versions(snapshot)
+        advisory_version, feed_version = self._current_versions(snapshot)
+        feed_prov = self._feed_provenance(snapshot, advisory_version, feed_version)
         decision = decide_unscanned(
             name=name, version=version, source=source, allow_unscanned=allow_unscanned
         )
@@ -1058,6 +1495,8 @@ class Gate:
             policy_version=policy_version,
             advisory_version=advisory_version,
             action="package.unscanned_source",
+            feed_provenance=feed_prov,
+            extra_checks={"evaluated_as": "unscanned_source"},
         )
         return ArtifactResult(
             decision=decision,
@@ -1067,6 +1506,7 @@ class Gate:
             headers=self._headers_for(decision, digest, cached=False, result=None),
             findings=findings,
             inventory=inventory,
+            provenance=findings.get("provenance") or {},
         )
 
     # -- persistence / formatting ----------------------------------------
@@ -1121,7 +1561,97 @@ class Gate:
         advisory_version: str,
         action: str,
         is_rescan: bool = False,
+        request: ArtifactRequest | None = None,
+        feed_provenance: dict | None = None,
+        extra_checks: dict | None = None,
+        provenance: dict | None = None,
     ) -> tuple[int, dict | None]:
+        if provenance is None:
+            if feed_provenance is not None:
+                feed_data = dict(feed_provenance)
+            else:
+                malicious = self.storage.get_metadata("last_malicious_version") or "unknown"
+                feed_version = (
+                    self.storage.get_metadata("last_feed_version")
+                    or f"{advisory_version}+{malicious}"
+                )
+                feed_data = {
+                    "advisory_version": advisory_version,
+                    "malicious_version": malicious,
+                    "version": feed_version,
+                    "available": None,
+                }
+            upstream_url = request.upstream_url if request is not None else None
+            upstream_identity_value = (
+                request.upstream_identity if request is not None else upstream_identity
+            )
+            upstream_provenance = (
+                request.upstream_provenance if request is not None else None
+            )
+            scanner_engine = findings.get("scan_engine")
+            if scanner_engine is None and "scan_engine" not in findings:
+                scanner_engine = None
+            checks = {
+                "signature_verified": bool(findings.get("signature_verified")),
+                "source_verified": bool(source_verified),
+                "scan_status": scan_status,
+                "malicious_findings": len(findings.get("malicious") or []),
+                "vulnerability_findings": len(findings.get("vulnerabilities") or []),
+            }
+            if isinstance(request, ArtifactRequest) and request.expected_size is not None:
+                checks["expected_size"] = request.expected_size
+                checks["actual_size"] = findings.get("actual_size")
+            if isinstance(findings.get("archive"), dict):
+                archive = findings["archive"]
+                checks["archive_kind"] = archive.get("kind")
+                checks["archive_entries"] = archive.get("entries")
+                checks["archive_suspicious_paths"] = len(
+                    archive.get("suspicious_paths") or []
+                )
+                checks["archive_has_links"] = bool(archive.get("has_links"))
+            for key in (
+                "hash_mismatch",
+                "size_mismatch",
+                "archive_error",
+                "cache_error",
+                "scan_error",
+                "error",
+                "upstream_status",
+                "cached_prior",
+                "rescan_feed_version",
+            ):
+                if key in findings and findings[key] is not None:
+                    checks[key] = findings[key]
+            if request is not None and request.expected_hashes:
+                checks["expected_hashes"] = [
+                    {
+                        "algorithm": item.algorithm,
+                        "value": item.value_hex,
+                        "source": item.source,
+                    }
+                    for item in request.expected_hashes
+                ]
+            if extra_checks:
+                checks.update(extra_checks)
+            provenance = build_provenance(
+                ecosystem=ecosystem,
+                name=name,
+                version=version,
+                artifact_sha256=artifact_digest,
+                upstream_identity=upstream_identity_value,
+                upstream_url=upstream_url,
+                source=source,
+                source_verified=source_verified,
+                signature_verified=bool(findings.get("signature_verified")),
+                feed=feed_data,
+                scanner_engine=scanner_engine,
+                scanner_status=findings.get("scan_status") or scan_status,
+                cached=cached,
+                is_rescan=is_rescan,
+                checks=checks,
+                upstream_provenance=upstream_provenance,
+            )
+        findings["provenance"] = provenance
         remediation = decision.remediation.to_dict() if decision.remediation else None
         decision_id = self.storage.record_decision(
             {
@@ -1145,6 +1675,7 @@ class Gate:
                 "policy_version": policy_version,
                 "advisory_version": advisory_version,
                 "is_rescan": is_rescan,
+                "provenance": provenance,
             }
         )
         inventory = None
@@ -1168,6 +1699,7 @@ class Gate:
                 advisory_ids=vulnerability_ids,
                 malicious_ids=malicious_ids,
                 last_decision_id=decision_id,
+                provenance=provenance,
             )
         elif decision.verdict == "blocked" and decision.reason_code == "malicious_package":
             inventory = self.storage.mark_inventory_malicious(
@@ -1176,6 +1708,7 @@ class Gate:
                 name=name,
                 decision_id=decision_id,
                 malicious_ids=malicious_ids,
+                provenance=provenance,
             )
         event_data = {
             "decision_id": decision_id,
@@ -1196,6 +1729,7 @@ class Gate:
                 list(decision.remediation.suggested_versions) if decision.remediation else []
             ),
             "automatic_substitution": False,
+            "provenance": provenance,
         }
         if decision.remediation:
             event_data["warning"] = {
@@ -1223,7 +1757,12 @@ class Gate:
             return 200
         if decision.verdict == "blocked":
             return 403
-        if decision.reason_code in {"signature_not_verified", "missing_artifact_digest"}:
+        if decision.reason_code in {
+            "signature_not_verified",
+            "missing_artifact_digest",
+            "hash_mismatch",
+            "size_mismatch",
+        }:
             return 502
         if decision.reason_code in {"archive_limit_exceeded"}:
             return 422
@@ -1280,6 +1819,8 @@ class Gate:
         allow_unscanned, policy_version = self.policy_state()
         return {
             "status": "ok",
+            "gate_version": GATE_VERSION,
+            "apt_enabled": self.config.apt_upstream_url is not None,
             "cache": self.cache.stats(),
             "policy_version": policy_version,
             "allow_unscanned": allow_unscanned,
@@ -1294,6 +1835,14 @@ class Gate:
             "stats": self.cache.stats(),
             "entries": self.storage.list_cache_entries(limit),
             "objects": self.storage.list_cache_objects(),
+        }
+
+    def inspect_decisions(
+        self, workspace_id: str | None = None, limit: int = 200
+    ) -> dict:
+        return {
+            "workspace_id": workspace_id,
+            "decisions": self.storage.list_decisions(workspace_id, limit),
         }
 
 

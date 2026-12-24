@@ -6,7 +6,10 @@ Endpoints:
   GET  /pypi/files/<filename>?token=...
   GET  /npm/<package>
   GET  /npm/<package>/-/<filename>?token=...
+  GET  /apt/dists/<suite>/... (Release/InRelease/Packages metadata)
+  GET  /apt/pool/... (.deb packages validated from apt metadata)
   GET  /admin/v1/cache
+  GET  /admin/v1/decisions?workspace=...
   GET  /admin/v1/inventory?workspace=...
   GET  /admin/v1/events?workspace=...
   POST /admin/v1/rescan
@@ -27,7 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .ecosystems import ProtocolError
-from .errors import FeedUnavailable, GateError, TokenError, UpstreamError
+from .errors import AptDenied, FeedUnavailable, GateError, TokenError, UpstreamError
 from .gate import Gate
 from .util import WORKSPACE_RE
 
@@ -49,6 +52,8 @@ def _content_type_for(filename: str) -> str:
         return "application/zip"
     if lowered.endswith((".tar.gz", ".tgz")):
         return "application/gzip"
+    if lowered.endswith(".deb"):
+        return "application/vnd.debian.binary-package"
     if lowered.endswith(".json"):
         return "application/json"
     return "application/octet-stream"
@@ -241,6 +246,24 @@ class PackageGateHandler(BaseHTTPRequestHandler):
                 )
                 self._serve_artifact_result(result, filename, head=head)
                 return
+            if raw_path.startswith("/apt/"):
+                rest = raw_path[len("/apt/") :]
+                if not rest:
+                    raise HttpError(400, "invalid apt path")
+                workspace = self._workspace()
+                rel = unquote(rest)
+                if rel.startswith("dists/"):
+                    body, content_type = self.gate.handle_apt_metadata(rel)
+                    self._send_bytes(200, body, content_type, head=head)
+                    return
+                if rel.startswith("pool/"):
+                    filename = rel.rsplit("/", 1)[-1]
+                    result = self.gate.handle_apt_package(
+                        rel, workspace_id=workspace
+                    )
+                    self._serve_artifact_result(result, filename, head=head)
+                    return
+                raise HttpError(404, "not found")
             if raw_path.startswith("/npm/"):
                 rest = raw_path[len("/npm/") :]
                 if not rest:
@@ -271,6 +294,16 @@ class PackageGateHandler(BaseHTTPRequestHandler):
                 self._require_admin()
                 limit = self._int_query(query, "limit", 200, 1, 500)
                 self._send_json(200, self.gate.inspect_cache(limit), head=head)
+                return
+            if raw_path == "/admin/v1/decisions":
+                self._require_admin()
+                workspace = self._query_workspace(query)
+                limit = self._int_query(query, "limit", 200, 1, 1000)
+                self._send_json(
+                    200,
+                    self.gate.inspect_decisions(workspace, limit),
+                    head=head,
+                )
                 return
             if raw_path == "/admin/v1/inventory":
                 self._require_admin()
@@ -365,6 +398,8 @@ class PackageGateHandler(BaseHTTPRequestHandler):
             self._dispatch(method)
         except ProtocolError as exc:
             self._send_error_text(400, str(exc), head=method == "HEAD")
+        except AptDenied as exc:
+            self._send_error_text(exc.status_code, str(exc), head=method == "HEAD")
         except TokenError:
             self._send_error_text(403, "invalid or expired signed token", head=method == "HEAD")
         except HttpError as exc:

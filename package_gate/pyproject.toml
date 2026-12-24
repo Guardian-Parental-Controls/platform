@@ -4,14 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "guardian-package-gate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Protocol-aware pull-through package gate core for Guardian Workspaces"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["cryptography>=42"]
 
 [project.optional-dependencies]
-# The core uses only the Python standard library. This extra exists only if a
-# deployment's own scanner/feed adapter chooses to use cryptography.
+# Retained for backwards compatibility with earlier integration snippets.
 crypto = ["cryptography>=42"]
 
 [tool.setuptools.packages.find]

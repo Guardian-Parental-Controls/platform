@@ -47,3 +47,11 @@ class FeedUnavailable(GateError):
 class ScannerUnavailable(GateError):
     def __init__(self, message: str = "scanner is unavailable"):
         super().__init__(message, code="scanner_unavailable")
+
+
+class AptDenied(GateError):
+    """An apt repository path request that is outside the configured policy."""
+
+    def __init__(self, message: str, *, status_code: int = 403):
+        super().__init__(message, code="apt_denied")
+        self.status_code = status_code

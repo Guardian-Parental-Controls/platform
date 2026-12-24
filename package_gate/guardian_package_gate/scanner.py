@@ -1,9 +1,11 @@
 """Pluggable scanner and feed-provider seams plus explicit local fixtures.
 
 The core gate never claims that the built-in fixture adapters are real malware
-scanners or live advisory feeds. Deployments inject a real Scanner (for example
-a sandboxed archive/content analyzer) and a real FeedProvider (Guardian-signed
-advisory data) using these protocols.
+scanners or live advisory feeds. Real scanner adapters live in
+:mod:`guardian_package_gate.scanners` (``ClamAVScanner``, ``YaraScanner`` and
+``CompositeScanner``); real signed advisory feeds use the TUF verifier in
+:mod:`guardian_package_gate.tuf` (``TufFeedProvider``). Deployments can also
+inject their own sandboxed adapter implementing these protocols.
 """
 
 from __future__ import annotations

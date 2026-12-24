@@ -42,6 +42,7 @@ class FeedSnapshot:
     malicious_version: str
     malicious_packages: tuple[dict, ...] = ()
     advisories: tuple[dict, ...] = ()
+    feed_provenance: dict = field(default_factory=dict)
 
     @property
     def version(self) -> str:
@@ -200,6 +201,10 @@ class ArtifactRequest:
     expected_hashes: tuple[ExpectedHash, ...]
     source: str
     source_verified: bool = True
+    # Optional exact byte size from upstream metadata (used by apt Packages).
+    expected_size: int | None = None
+    # Optional upstream/registry provenance hints (digest, apt metadata, etc.).
+    upstream_provenance: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -214,6 +219,7 @@ class ArtifactResult:
     findings: dict[str, Any] = field(default_factory=dict)
     remediation: Remediation | None = None
     inventory: dict[str, Any] | None = None
+    provenance: dict[str, Any] = field(default_factory=dict)
 
     @property
     def served(self) -> bool:
