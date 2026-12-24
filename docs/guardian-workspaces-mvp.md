@@ -616,21 +616,19 @@ The following experience features are implemented on the same branch:
   layers, backups, lab provisioning, display tokens, and authorization/tenant
   isolation.
 
+## Production package supply chain increment
+
+- **Package gate (`platform/package_gate`)** — real TUF Ed25519 verification and repository helpers (root/timestamp/snapshot/targets thresholds, rollup, expiry, root rotation, target hash/length, safe paths and rollback-state guard; no live Guardian feed bundled); fail-closed ClamAV (`clamd` zINSTREAM), external YARA and composite scanner adapters; Debian-style apt pull-through routes `/apt/dists/...` and `/apt/pool/...` with package-index hash/size verification and `.deb` safety inspection; provenance stored in decisions, SBOM/inventory, events, cache findings and admin API; decisions admin endpoint. Apt does not yet perform OpenPGP `Release` verification (use trusted release hashes and/or TUF) and RPM/dnf is not supported.
+- **Registry mirror (`platform/registry_mirror`, new package)** — OCI Distribution v2 pull-through subset (`/v2/`, manifests by tag/digest, blobs by digest) with upstream/repository allowlists, bounded redirects/timeouts/body caps, digest and size verification of manifests/config/layers, media-type allowlist, atomic content-addressed cache, quarantine, per-key locks, fail-closed new fetches and cached serving when upstream is down, workspace token hashes, append-only SQLite audit and admin endpoints. Signed `guardian-registry-provenance-v1` sidecar provenance is verified through the Referrers API/admin attach and checks manifest/config/layers/SBOM/base digests. No push/delete/catalog/tag-list/range/token-service, Sigstore/cosign/Notary/transparency-log/revocation or cache GC; integration helpers document gateway `package_mirrors` `/v2`, Docker and containerd mirror config shapes.
+- **Images (`platform/images`)** — signed OCI guest bundle packaging/verification/load (`package`, `verify-bundle`, `load-bundle`) with safe OCI archive parsing, canonical Ed25519 manifest and rootless `podman load` digest verification; strict desktop pipeline/staging with curated `starter-desktop` and `security-lab-desktop` recipes, offline staged package artifact validation, fixed `--pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges` builds and deterministic dry-run plans. Curated recipes contain illustrative placeholder base/package digests and must be replaced with verified real payloads; no real desktop image was built or pushed, no VM lab builder is included, and runtime desktop/RFB session orchestration remains host work.
+- **Verification** — package_gate 82 passed, images 103 passed, registry_mirror 76 passed; supervisor 74, viewer 83 and server workspace 388 passed alongside them. These suites use injected/fake scanners, local TUF fixtures, fake Podman runners and loopback fake registries; no live external feed, malware daemon, registry or desktop image is bundled.
+
 ## Next steps toward real workspaces
 
-The local components now cover lifecycle reconciliation, audit, signed
-catalogues, snapshots, transfer, viewer, package gate, gateway proxy, dynamic
-review runner and preflight checks. The remaining increments before real
-family deployment are:
+The supply-chain components now provide the protocol, verification and packaging foundations. The remaining increments before real family deployment are:
 
-- dedicated per-workspace host identities, kernel/cgroup quotas and enforced
-  session timers;
-- OS-level network namespace/firewall/DNS wiring from workspaces to the
-  gateway and per-workspace package client configuration (containers currently
-  stay on `--network=none`);
-- production scanner/feed integrations, TUF metadata and an apt/OS-package
-  path;
-- connecting the review runner and package gate into the supervisor's live
-  lifecycle and running a curated real desktop guest image;
-- high-assurance Linux VM/KVM isolation and then Windows (Hyper-V or hardened
-  WSL2), as described in `/home/jordanh/.opencode/plan/guardian-workspaces-plan.md`.
+- dedicated per-workspace host identities, kernel/cgroup quotas and enforced session timers;
+- OS-level network namespace/firewall/DNS wiring from workspace containers to the gateway, package gate, registry mirror and configured apt/package clients (containers still use `--network=none`);
+- operational deployment of a live Guardian-signed TUF feed, clamd/YARA services, Debian OpenPGP Release verification and RPM/dnf support;
+- building an actual curated desktop guest image from real verified pinned bases/packages, then orchestrating the desktop/RFB session and a VM/KVM security-lab runtime;
+- Windows supervisor/runtime (Hyper-V or hardened WSL2) and host deployment packaging.
