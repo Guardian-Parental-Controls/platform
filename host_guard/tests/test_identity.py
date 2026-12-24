@@ -14,6 +14,7 @@ from guardian_host_guard import (
     HostGuardStateError,
     IdentityCollisionError,
     IdentityError,
+    IdentityMappingError,
     InsufficientSubordinateIdsError,
     SubordinateIdAllocator,
     ValidationError,
@@ -24,10 +25,18 @@ from guardian_host_guard import (
     gid_map_spec,
     idmap_arguments,
     identity_environment,
+    mapping_layout,
     parse_owner_ranges,
     parse_subordinate_file,
+    podman_gid_map_arguments,
+    podman_gid_map_spec,
+    podman_idmap_arguments,
+    podman_uid_map_arguments,
+    podman_uid_map_spec,
+    process_host_identity,
     uid_map_arguments,
     uid_map_spec,
+    verify_process_identity,
 )
 
 
@@ -418,3 +427,126 @@ def test_uid_gid_map_helpers_and_environment(tmp_path):
     assert storage.is_dir()
     assert stat.S_IMODE(storage.stat().st_mode) == 0o700
     assert stat.S_IMODE((tmp_path / "identity-root").stat().st_mode) == 0o700
+
+
+def test_podman_mapping_helpers_mapping_layout_and_validation():
+    identity = WorkspaceIdentity(
+        public_id="ws_map",
+        host_user="alice",
+        subuid_start=524288,
+        subuid_count=4096,
+        subgid_start=624288,
+        subgid_count=4096,
+        state="active",
+        created_at="t0",
+        updated_at="t0",
+    )
+    assert podman_uid_map_spec(identity) == "0:@524288:4096"
+    assert podman_gid_map_spec(identity) == "0:@624288:4096"
+    assert podman_uid_map_arguments(identity) == ["--uidmap", "0:@524288:4096"]
+    assert podman_gid_map_arguments(identity) == ["--gidmap", "0:@624288:4096"]
+    assert podman_idmap_arguments(identity) == [
+        "--uidmap", "0:@524288:4096",
+        "--gidmap", "0:@624288:4096",
+    ]
+    assert podman_uid_map_spec(identity, container_uid=7) == "7:@524288:4096"
+    layout = mapping_layout(identity, host_uid=1000, host_gid=1000)
+    assert layout["container_uid"] == 0
+    assert layout["container_gid"] == 0
+    assert layout["workspace_uid_start"] == 524288
+    assert layout["workspace_uid_count"] == 4096
+    assert layout["workspace_gid_start"] == 624288
+    assert layout["expected_process_host_uid"] == 524288
+    assert layout["expected_process_host_gid"] == 624288
+    assert layout["supervisor_uid"] == 1000
+    assert layout["supervisor_gid"] == 1000
+    assert layout["podman_uidmap"] == "0:@524288:4096"
+    assert layout["podman_gidmap"] == "0:@624288:4096"
+    assert layout["podman_arguments"] == [
+        "--uidmap", "0:@524288:4096", "--gidmap", "0:@624288:4096",
+    ]
+    assert layout["idmapped_mounts"] is False
+    with pytest.raises(ValidationError):
+        podman_uid_map_spec(identity, container_uid=-1)
+    with pytest.raises(ValidationError):
+        podman_gid_map_spec(identity, container_gid=True)
+    with pytest.raises(ValidationError):
+        mapping_layout(identity, host_uid=-1)
+    with pytest.raises(ValidationError):
+        mapping_layout(identity, host_gid=True)
+
+
+def _write_proc_status(root, pid, uids, gids):
+    proc_pid = root / str(pid)
+    proc_pid.mkdir(parents=True, exist_ok=True)
+    (proc_pid / "status").write_text(
+        f"Name:\tfake\nUid:\t{uids[0]}\t{uids[1]}\t{uids[2]}\t{uids[3]}\n"
+        f"Gid:\t{gids[0]}\t{gids[1]}\t{gids[2]}\t{gids[3]}\n",
+        encoding="utf-8",
+    )
+
+
+def test_process_host_identity_and_verification_fail_closed(tmp_path):
+    identity = WorkspaceIdentity(
+        public_id="ws_proc",
+        host_user="alice",
+        subuid_start=524288,
+        subuid_count=4096,
+        subgid_start=624288,
+        subgid_count=4096,
+        state="active",
+        created_at="t0",
+        updated_at="t0",
+    )
+    proc_root = tmp_path / "proc"
+    _write_proc_status(proc_root, 4242, (524288,) * 4, (624288,) * 4)
+    observed = process_host_identity(4242, proc_root=proc_root)
+    assert observed.pid == 4242
+    assert observed.effective_uid == 524288
+    assert observed.effective_gid == 624288
+    assert observed.uids == (524288,) * 4
+    assert observed.gids == (624288,) * 4
+    verified = verify_process_identity(
+        4242, identity, host_uid=1000, host_gid=1000, proc_root=proc_root,
+    )
+    assert verified == observed
+
+    with pytest.raises(IdentityMappingError):
+        verify_process_identity(
+            4242, identity, host_uid=524288, host_gid=1000, proc_root=proc_root,
+        )
+    with pytest.raises(IdentityMappingError):
+        verify_process_identity(
+            4242, identity, host_uid=1000, host_gid=624288, proc_root=proc_root,
+        )
+
+    # Process still running as the supervisor UID is rejected.
+    _write_proc_status(proc_root, 4243, (1000,) * 4, (1000,) * 4)
+    with pytest.raises(IdentityMappingError):
+        verify_process_identity(
+            4243, identity, host_uid=1000, host_gid=1000, proc_root=proc_root,
+        )
+    # Partially mapped host IDs outside the allocated range are rejected.
+    _write_proc_status(proc_root, 4244, (524288, 600000, 524288, 524288), (624288,) * 4)
+    with pytest.raises(IdentityMappingError):
+        verify_process_identity(
+            4244, identity, host_uid=1000, host_gid=1000, proc_root=proc_root,
+        )
+    _write_proc_status(proc_root, 4245, (524288,) * 4, (624288, 1000, 624288, 624288))
+    with pytest.raises(IdentityMappingError):
+        verify_process_identity(
+            4245, identity, host_uid=1000, host_gid=1000, proc_root=proc_root,
+        )
+    # Released identities cannot be verified as active.
+    released = WorkspaceIdentity.from_dict(dict(identity.to_dict(), state="released"))
+    with pytest.raises(IdentityMappingError):
+        verify_process_identity(
+            4242, released, host_uid=1000, host_gid=1000, proc_root=proc_root,
+        )
+    with pytest.raises(ValidationError):
+        process_host_identity(1, proc_root=proc_root)
+    with pytest.raises(IdentityMappingError):
+        process_host_identity(999999, proc_root=proc_root)
+    (proc_root / "4242" / "status").write_text("Name:\tfake\n", encoding="utf-8")
+    with pytest.raises(IdentityMappingError):
+        process_host_identity(4242, proc_root=proc_root)

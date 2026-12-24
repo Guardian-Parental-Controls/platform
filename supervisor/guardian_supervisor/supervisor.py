@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from ._siblings import ensure_sibling_packages
@@ -84,6 +86,22 @@ PENDING_SCHEDULED_SNAPSHOT_JSON = 'pending_scheduled_snapshot_json'
 BACKUP_ACTION_RESULT_PREFIX = 'backup_action_result:'
 BACKUP_ACTIONS_DONE = 'backup_actions_done'
 DEFAULT_BACKUP_POLICY = {'enabled': False, 'interval_minutes': 60, 'keep': 3}
+
+
+def _verify_host_process_identity(pid, identity, *, host_uid=None, host_gid=None):
+    """Verify a runtime PID's host-visible IDs through guardian_host_guard."""
+
+    ensure_sibling_packages()
+    from guardian_host_guard import verify_process_identity
+    return verify_process_identity(
+        pid, identity, host_uid=host_uid, host_gid=host_gid,
+    )
+
+
+def _identity_mapping_layout(identity, *, host_uid=None, host_gid=None):
+    ensure_sibling_packages()
+    from guardian_host_guard import mapping_layout
+    return mapping_layout(identity, host_uid=host_uid, host_gid=host_gid)
 
 
 class _RuntimeAdapter:
@@ -218,6 +236,7 @@ class WorkspaceSupervisor:
         self._last_report_at = None
         self._recovering = False
         self._offline = False
+        self._verified_identity_mapping = None
         self.companions = companions
         self.public_id = config.workspace_public_id
 
@@ -483,6 +502,107 @@ class WorkspaceSupervisor:
     def _host_guard_unavailable_detail(self):
         return self._host_guard_error or 'host guard was not initialized'
 
+    def _host_guard_mapping_enabled(self):
+        return bool(getattr(self.config, 'host_guard_identity_mapping', False))
+
+    def _mapping_identity_from_prepared(self, prepared):
+        data = prepared.get('identity') if isinstance(prepared, dict) else None
+        if not isinstance(data, dict):
+            raise RuntimeFailure(
+                'Workspace host guard did not return an allocated subordinate identity.'
+            )
+        try:
+            ensure_sibling_packages()
+            from guardian_host_guard import WorkspaceIdentity
+            identity = WorkspaceIdentity.from_dict(data)
+        except Exception as exc:  # noqa: BLE001 - fail closed on invalid identity
+            raise RuntimeFailure(
+                f'Workspace host guard returned an invalid subordinate identity: {exc}'
+            ) from exc
+        if identity.public_id != self.public_id or identity.state != 'active':
+            raise RuntimeFailure(
+                'Workspace host guard identity is not active for this workspace.'
+            )
+        if identity.subuid_start <= os.geteuid() < identity.subuid_end:
+            raise RuntimeFailure(
+                'Allocated subordinate UID range overlaps the supervisor UID.'
+            )
+        if identity.subgid_start <= os.getegid() < identity.subgid_end:
+            raise RuntimeFailure(
+                'Allocated subordinate GID range overlaps the supervisor GID.'
+            )
+        return identity
+
+    def _verify_runtime_identity(self, identity, pid):
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+            raise RuntimeFailure('Workspace runtime returned an invalid PID for identity verification.')
+        try:
+            observed = _verify_host_process_identity(
+                pid, identity, host_uid=os.geteuid(), host_gid=os.getegid(),
+            )
+            layout = _identity_mapping_layout(
+                identity, host_uid=os.geteuid(), host_gid=os.getegid(),
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed on unverified mapping
+            raise RuntimeFailure(
+                f'Workspace host identity verification failed for process {pid}: {exc}'
+            ) from exc
+        self._verified_identity_mapping = {
+            'public_id': identity.public_id,
+            'subuid_start': identity.subuid_start,
+            'subuid_count': identity.subuid_count,
+            'subgid_start': identity.subgid_start,
+            'subgid_count': identity.subgid_count,
+            'process_pid': pid,
+            'process_host_uid': observed.effective_uid,
+            'process_host_gid': observed.effective_gid,
+            'process_host_uids': list(observed.uids),
+            'process_host_gids': list(observed.gids),
+            'mapping_layout': layout,
+        }
+        return observed
+
+    @staticmethod
+    def _identity_mapping_matches(saved, identity):
+        if not isinstance(saved, dict) or not isinstance(identity, dict):
+            return False
+        return (
+            saved.get('public_id') == identity.get('public_id')
+            and saved.get('subuid_start') == identity.get('subuid_start')
+            and saved.get('subuid_count') == identity.get('subuid_count')
+            and saved.get('subgid_start') == identity.get('subgid_start')
+            and saved.get('subgid_count') == identity.get('subgid_count')
+        )
+
+    def _verify_running_mapping(self, runtime, bootstrap):
+        if not self._host_guard_mapping_enabled():
+            return None
+        status = self._host_guard_status()
+        if not isinstance(status, dict) or status.get('state') != 'active':
+            raise RuntimeFailure('Workspace host guard is not active; cannot verify identity mapping.')
+        identity_data = status.get('identity')
+        if not isinstance(identity_data, dict):
+            raise RuntimeFailure('Workspace host guard status has no allocated identity.')
+        try:
+            ensure_sibling_packages()
+            from guardian_host_guard import WorkspaceIdentity
+            identity = WorkspaceIdentity.from_dict(identity_data)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeFailure(
+                f'Workspace host guard returned an invalid active identity: {exc}'
+            ) from exc
+        saved = self._verified_identity_mapping
+        identity_dict = identity.to_dict()
+        if self._identity_mapping_matches(saved, identity_dict):
+            return saved
+        pid = self._runtime_pid(runtime, bootstrap)
+        if pid is None:
+            raise RuntimeFailure(
+                'Could not determine the running workspace process PID to verify its identity mapping.'
+            )
+        self._verify_runtime_identity(identity, pid)
+        return self._verified_identity_mapping
+
     def _host_guard_policy(self, bootstrap):
         policy = bootstrap.get('policy') or {}
         quotas = policy.get('quotas') if isinstance(policy, dict) else None
@@ -535,6 +655,7 @@ class WorkspaceSupervisor:
             raise RuntimeFailure(
                 'Host guard is enabled but unavailable: ' + self._host_guard_unavailable_detail()
             )
+        self._verified_identity_mapping = None
         try:
             return self.host_guard.cleanup(self.public_id)
         except Exception as exc:  # noqa: BLE001 - converted to audited supervisor failure
@@ -614,12 +735,31 @@ class WorkspaceSupervisor:
     def _launch_runtime(self, runtime, bootstrap, spec):
         if not self._host_guard_enabled():
             return runtime.launch(spec)
+        if self._host_guard_mapping_enabled():
+            profile = bootstrap.get('profile') or {}
+            if self._profile_is_vm(profile):
+                raise BoundaryError(
+                    'Host guard identity mapping is only supported for rootless Podman workspace containers.'
+                )
         launched = False
         try:
-            self._prepare_host_guard(bootstrap)
+            prepared = self._prepare_host_guard(bootstrap)
+            identity = None
+            self._verified_identity_mapping = None
+            if self._host_guard_mapping_enabled():
+                identity = self._mapping_identity_from_prepared(prepared)
+                spec = replace(
+                    spec,
+                    subuid_start=identity.subuid_start,
+                    subuid_count=identity.subuid_count,
+                    subgid_start=identity.subgid_start,
+                    subgid_count=identity.subgid_count,
+                )
             result = runtime.launch(spec)
             launched = True
-            self._attach_host_guard(bootstrap, runtime)
+            pid = self._attach_host_guard(bootstrap, runtime)
+            if identity is not None:
+                self._verify_runtime_identity(identity, pid)
             return result
         except Exception:
             try:
@@ -684,11 +824,13 @@ class WorkspaceSupervisor:
     def _host_guard_report(self):
         if not self._host_guard_enabled():
             return None
+        mapping_requested = self._host_guard_mapping_enabled()
         report = {
             'enabled': True,
             'available': self.host_guard is not None,
             'configured_backend': getattr(self.config, 'host_guard_cgroup_backend', 'auto'),
             'range_size': getattr(self.config, 'host_guard_range_size', 65536),
+            'identity_mapping_requested': mapping_requested,
             'runtime_uidmap_applied': False,
         }
         state_dir = getattr(self.config, 'host_guard_state_dir', None)
@@ -723,6 +865,32 @@ class WorkspaceSupervisor:
         raw_limits = status.get('limits')
         if not isinstance(raw_limits, dict):
             raw_limits = scope.get('limits') if isinstance(scope.get('limits'), dict) else None
+        applied = (
+            mapping_requested
+            and status.get('state') == 'active'
+            and bool(scope.get('active'))
+            and self._identity_mapping_matches(self._verified_identity_mapping, identity)
+        )
+        if mapping_requested:
+            if applied:
+                identity_note = (
+                    'Subordinate UID/GID range is mapped into the workspace container user '
+                    'namespace; the verified host workspace process runs as the allocated '
+                    'subordinate UID/GID, not the supervisor UID/GID. Bind mounts use POSIX '
+                    'ACLs granting only the supervisor and workspace IDs (no rootless '
+                    'idmapped mounts).'
+                )
+            else:
+                identity_note = (
+                    'Subordinate UID/GID mapping was requested but has not been verified '
+                    'for an active workspace process; refusing to claim it applied.'
+                )
+        else:
+            identity_note = (
+                'Subordinate UID/GID range is reserved for this workspace; runtime user '
+                'namespace uidmap/gidmap is not applied, so bind-mounted host files remain '
+                'owned by the host user.'
+            )
         report.update({
             'status': status.get('state'),
             'public_id': status.get('public_id') or self.public_id,
@@ -740,12 +908,20 @@ class WorkspaceSupervisor:
             'limits': raw_limits,
             'identity': identity or None,
             'scope': scope or None,
-            'identity_note': (
-                'Subordinate UID/GID range is reserved for this workspace; runtime user '
-                'namespace uidmap/gidmap is not applied, so bind-mounted host files remain '
-                'owned by the host user.'
-            ),
+            'runtime_uidmap_applied': bool(applied),
+            'identity_note': identity_note,
         })
+        if applied:
+            saved = self._verified_identity_mapping
+            report['runtime_process'] = {
+                'pid': saved.get('process_pid'),
+                'host_uid': saved.get('process_host_uid'),
+                'host_gid': saved.get('process_host_gid'),
+                'host_uids': saved.get('process_host_uids'),
+                'host_gids': saved.get('process_host_gids'),
+            }
+            if isinstance(saved.get('mapping_layout'), dict):
+                report['mapping_layout'] = saved['mapping_layout']
         return report
 
     # ---------------------------------------------------------------- spec
@@ -1192,6 +1368,19 @@ class WorkspaceSupervisor:
                             'Workspace host guard scope is not active; refusing to report '
                             'running without an enforced cgroup scope.',
                         )
+                if self._host_guard_mapping_enabled():
+                    try:
+                        self._verify_running_mapping(runtime, bootstrap)
+                    except Exception as exc:  # noqa: BLE001 - fail closed on unverified identity
+                        try:
+                            runtime.stop(self.public_id)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        self._cleanup_network(bootstrap)
+                        self._cleanup_host_guard(bootstrap, suppress=True)
+                        raise RuntimeFailure(
+                            f'Workspace host identity mapping could not be verified: {exc}'
+                        ) from exc
                 return 'running', 'Workspace is already running.'
             if status == 'paused':
                 runtime.unpause(self.public_id)
@@ -1378,6 +1567,15 @@ class WorkspaceSupervisor:
                         return self._limit_stop(
                             'host_guard_expired', HOST_GUARD_EXPIRED_DETAIL, bootstrap,
                         )
+                if self._host_guard_mapping_enabled():
+                    try:
+                        self._verify_running_mapping(runtime, bootstrap)
+                    except Exception as exc:  # noqa: BLE001 - fail closed on unverified identity
+                        detail = (
+                            'Workspace host identity mapping could not be verified; '
+                            f'the workspace was stopped: {exc}'
+                        )
+                        return self._limit_stop('host_guard_identity', detail, bootstrap)
                 limited = self._enforce_running_limits(bootstrap)
                 if limited is not None:
                     return limited

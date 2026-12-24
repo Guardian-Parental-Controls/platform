@@ -20,8 +20,15 @@ from .contextual import (
 from .runner import ANALYZER_VERSION, ValidationError, run_analysis
 from .runtime import PodmanRuntime, RuntimeJob, RuntimeResult, RuntimeValidationError
 from .service import ReviewRunnerService
+from .guest_agent import (
+    CloudInitGuestRunner,
+    GuestAgentError,
+    build_nocloud_seed_iso,
+    build_nocloud_user_data,
+)
 from .sinkhole import SINKHOLE_ISOLATION_NOTE, SyntheticSinkhole
 from .vm_backend import (
+    VM_SINKHOLE_NETWORK_MODE,
     VMReviewBackend,
     VMReviewRuntime,
     VMReviewUnavailable,
@@ -38,10 +45,15 @@ __all__ = [
     "SINKHOLE_ISOLATION_NOTE",
     "SupervisorReviewClient",
     "SyntheticSinkhole",
+    "CloudInitGuestRunner",
+    "GuestAgentError",
     "VMReviewBackend",
     "VMReviewRuntime",
     "VMReviewUnavailable",
     "VMReviewValidationError",
+    "VM_SINKHOLE_NETWORK_MODE",
+    "build_nocloud_seed_iso",
+    "build_nocloud_user_data",
     "ContextBundle",
     "ContextProvider",
     "ContextualExplainer",

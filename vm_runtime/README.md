@@ -22,6 +22,7 @@ spec = VMSpec(
     base_sha256='<optional 64-char sha256>',
     display_port=None,          # or e.g. 5901 -> -display vnc=127.0.0.1:<value>
     seed_iso=None,              # optional regular, non-symlink ISO file
+    sinkhole_port=None,         # optional review-only host loopback sinkhole port
 )
 runtime = VMRuntime(state_dir=Path('/srv/guardian/vm-state'))
 runtime.status('ws_abcdefghijklmnop')          # None | 'running' | 'paused' | 'stopped'
@@ -44,6 +45,9 @@ runtime.remove('ws_abcdefghijklmnop')          # True if removed
   * `display_port`: optional 1–65535; only appears as
     `-display vnc=127.0.0.1:<display_port>` (never another bind host).
   * `seed_iso`: optional absolute regular seed ISO file, never a symlink.
+  * `sinkhole_port`: optional 1–65535 host loopback synthetic sinkhole port,
+    default `None`/off. Only when set, replaces `-nic none` with a restricted
+    QEMU user-mode network and one explicit `guestfwd` forward (see below).
 * `VMRuntime(qemu_path, qemu_img_path, state_dir, kvm_device, command_timeout,
   require_kvm)` — refuses root, validates absolute executable paths, and (when
   `require_kvm=True`) requires Linux with readable/writable `/dev/kvm`.
@@ -63,7 +67,11 @@ The only arguments ever constructed are:
 
 ```
 -enable-kvm -machine q35 -cpu host -smp <cores> -m <mb>
--nodefaults -no-user-config -nic none
+-nodefaults -no-user-config
+  -nic none
+  # OR, only when sinkhole_port is set (review-only opt-in):
+  -netdev user,id=guardsink,restrict=on,guestfwd=tcp:10.0.2.100:8080-cmd:/usr/bin/nc 127.0.0.1:<sinkhole_port>
+  -device virtio-net-pci,netdev=guardsink
 -drive file=<vm_dir>/overlay.qcow2,if=virtio,format=qcow2
 -virtfs local,path=<project_dir>,mount_tag=project,security_model=none,readonly=off
 -virtfs local,path=<env_dir>,mount_tag=env,security_model=none,readonly=off
@@ -74,11 +82,24 @@ The only arguments ever constructed are:
 ```
 
 Calls use argv lists only (`shell=False`) with a sanitized environment (`PATH`,
-locale, `TZ`, `TMPDIR` only) and timeouts. There is no networking, USB, GPU,
-passthrough, arbitrary device, or arbitrary host mount. The optional seed ISO
-is copied into the per-VM directory with mode `0400` and attached read-only.
-State lives under `<state_dir>/vms/<public_id>` (mode `0700`); `remove()` deletes
-that directory only and preserves `project_dir` and `env_dir`.
+locale, `TZ`, `TMPDIR` only) and timeouts. By default there is no networking,
+USB, GPU, passthrough, arbitrary device, or arbitrary host mount. The optional
+seed ISO is copied into the per-VM directory with mode `0400` and attached
+read-only. State lives under `<state_dir>/vms/<public_id>` (mode `0700`);
+`remove()` deletes that directory only and preserves `project_dir` and `env_dir`.
+
+### Opt-in restricted sinkhole network
+
+`sinkhole_port` is deliberately separate from the default no-network boundary.
+When set (for example by `guardian_review_runner`'s review-only sinkhole test),
+`-nic none` is replaced by a single QEMU user-mode netdev with `restrict=on`
+(no host/general network routing) and one `guestfwd` rule that spawns the fixed
+host command `/usr/bin/nc 127.0.0.1:<sinkhole_port>` per guest connection to
+`10.0.2.100:8080`. There is no `hostfwd`, no `0.0.0.0` bind, and no arbitrary
+netdev/device flags. Guest-side `/etc/hosts` mapping for the synthetic hostname
+`sinkhole.guardian.invalid` is the guest agent's responsibility; this runtime
+only builds the fixed QEMU arguments. The host sinkhole must bind `127.0.0.1`,
+and `/usr/bin/nc` must exist on the host for guest connections to work.
 
 ## Status / process rules
 
@@ -121,10 +142,17 @@ KVM/QEMU blank-disk test (skipped when `qemu-system-x86_64`, `qemu-img`,
   RFB/VNC server, 9p mount/service units, login flow, or guest agent is
   included. Supply a real qcow2 image and configure the guest (including 9p
   support) yourself.
-* **No guest-side enforcement or visibility.** `-nic none` removes QEMU's
-  network device, but this package does not inspect or enforce anything inside
-  the guest; there is no guest agent, syscall filtering, cgroup memory limiting,
-  or in-VM policy.
+* **No guest-side enforcement or visibility.** By default `-nic none` removes
+  QEMU's network device, but this package does not inspect or enforce anything
+  inside the guest; there is no guest agent, syscall filtering, cgroup memory
+  limiting, or in-VM policy.
+* **Review-only sinkhole option is not general network support.** When
+  `sinkhole_port` is explicitly set, the guest has a restricted QEMU user-mode
+  netdev with one `guestfwd` to a host loopback synthetic sinkhole and no
+  external routing; it is not internet access, not a proxy, and not validated
+  as a hardened security boundary. A guest could still reach any service the
+  fixed netcat command is pointed at on host loopback, so only point it at a
+  controlled synthetic sinkhole and keep it off by default.
 * **Not a complete escape-proof boundary.** QEMU/KVM and the host kernel remain
   the security boundary. QEMU runs as the caller's non-root UID with access to
   `project_dir` and `env_dir`; 9p shares are host directories writable by the

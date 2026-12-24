@@ -84,6 +84,10 @@ class VMSpec:
     base_sha256: str | None = None
     display_port: int | None = None
     seed_iso: Path | None = None
+    # Opt-in review-only synthetic sinkhole port on host 127.0.0.1. When set,
+    # the fixed QEMU argv uses a restricted user-mode network with a single
+    # guestfwd forward to that loopback port; default None keeps ``-nic none``.
+    sinkhole_port: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.public_id, str) or not PUBLIC_ID_PATTERN.match(self.public_id):
@@ -105,6 +109,11 @@ class VMSpec:
             if (isinstance(self.display_port, bool) or not isinstance(self.display_port, int)
                     or not 1 <= self.display_port <= 65535):
                 raise BoundaryError('Display port must be between 1 and 65535.')
+
+        if self.sinkhole_port is not None:
+            if (isinstance(self.sinkhole_port, bool) or not isinstance(self.sinkhole_port, int)
+                    or not 1 <= self.sinkhole_port <= 65535):
+                raise BoundaryError('Sinkhole port must be between 1 and 65535.')
 
         seed_iso = None
         if self.seed_iso is not None:

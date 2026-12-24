@@ -19,10 +19,24 @@ it is already inside a rootless user namespace (the same internal environment
 Podman itself sets when re-executing for rootless mode), and keeps using the
 service user's rootless image storage while runtime state is isolated under the
 supervisor state directory. Failures never fall back to host networking.
+
+When a ``WorkspaceSpec`` carries a HostGuard subordinate identity range,
+Podman runs with explicit rootless ``--uidmap 0:@<subuid_start>:<count>`` /
+``--gidmap 0:@<subgid_start>:<count>`` and ``--user 0:0`` instead of
+``--userns=keep-id``.  ``@`` host IDs resolve through Podman's rootless
+intermediate namespace to the allocated host IDs.  The container init process
+then has host UID/GID inside the subordinate range rather than the supervisor
+UID/GID.  Because unprivileged idmapped mounts are unavailable on Linux,
+project/env bind-mount POSIX ACLs are synchronized with ``setfacl`` before
+launch so both the supervisor and workspace UID keep access.  Containers
+launched through the namespace wrapper persist their wrapper namespace state
+privately so stop/pause/remove can re-enter the same user+net namespace; host
+Podman cannot signal a subordinate-UID process directly in all cases.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -31,6 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import BoundaryError, RuntimeFailure
+from .mount_acl import MountAclError, sync_mount_acls
 from .security import IMAGE_ID_PATTERN
 
 CONTAINER_NAME_PATTERN = re.compile(r'^guardian-ws-ws_[A-Za-z0-9_-]{12,32}$')
@@ -38,6 +53,8 @@ NETWORK_NAMESPACE_PATTERN = re.compile(r'^/proc/[1-9][0-9]{0,9}/ns/net$')
 PIDS_LIMIT = 256
 DEFAULT_NSENTER_PATH = '/usr/bin/nsenter'
 DEFAULT_UNSHARE_PATH = '/usr/bin/unshare'
+DEFAULT_SETFACL_PATH = '/usr/bin/setfacl'
+MAX_ID = 2 ** 32
 DEFAULT_SECCOMP_PROFILES = (
     '/usr/share/containers/seccomp.json',
     '/etc/containers/seccomp.json',
@@ -77,6 +94,10 @@ class WorkspaceSpec:
     cpu_cores: int
     memory_mb: int
     network_namespace: str | None = None
+    subuid_start: int | None = None
+    subuid_count: int | None = None
+    subgid_start: int | None = None
+    subgid_count: int | None = None
 
     def __post_init__(self):
         if not IMAGE_ID_PATTERN.match(self.image_id):
@@ -90,6 +111,33 @@ class WorkspaceSpec:
             raise BoundaryError('Memory limit must be between 512 and 8192 MB.')
         if self.network_namespace is not None:
             validate_network_namespace(self.network_namespace)
+        mapping_fields = (
+            ('subuid_start', self.subuid_start),
+            ('subuid_count', self.subuid_count),
+            ('subgid_start', self.subgid_start),
+            ('subgid_count', self.subgid_count),
+        )
+        provided = [value is not None for _name, value in mapping_fields]
+        if any(provided):
+            if not all(provided):
+                raise BoundaryError(
+                    'Workspace identity mapping requires subordinate UID and GID start/count values.'
+                )
+            for name, value in mapping_fields:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise BoundaryError(f'Workspace {name} must be an integer.')
+            if not 1 <= self.subuid_start < MAX_ID or not 1 <= self.subgid_start < MAX_ID:
+                raise BoundaryError('Workspace subordinate UID/GID starts must be at least 1.')
+            if not 1 <= self.subuid_count <= MAX_ID or not 1 <= self.subgid_count <= MAX_ID:
+                raise BoundaryError('Workspace subordinate UID/GID counts must be at least 1.')
+            if self.subuid_start + self.subuid_count > MAX_ID:
+                raise BoundaryError('Workspace subordinate UID range exceeds the 32-bit ID space.')
+            if self.subgid_start + self.subgid_count > MAX_ID:
+                raise BoundaryError('Workspace subordinate GID range exceeds the 32-bit ID space.')
+
+    @property
+    def identity_mapping(self):
+        return self.subuid_start is not None
 
 
 def container_name(public_id):
@@ -110,10 +158,12 @@ class PodmanRuntime:
         nsenter_path=DEFAULT_NSENTER_PATH,
         unshare_path=DEFAULT_UNSHARE_PATH,
         seccomp_profiles=DEFAULT_SECCOMP_PROFILES,
+        setfacl_path=DEFAULT_SETFACL_PATH,
     ):
         self.podman_path = _absolute_path_string(podman_path, 'Podman path')
         self.nsenter_path = _absolute_path_string(nsenter_path, 'nsenter path')
         self.unshare_path = _absolute_path_string(unshare_path, 'unshare path')
+        self.setfacl_path = _absolute_path_string(setfacl_path, 'setfacl path')
         if runtime_root is None:
             state_home = os.environ.get('XDG_STATE_HOME')
             if state_home and state_home.startswith('/'):
@@ -177,12 +227,19 @@ class PodmanRuntime:
         if not os.path.isfile(path) or not os.access(path, os.X_OK):
             raise RuntimeFailure(f'{label} executable is not installed or is not executable.')
 
-    def _environment(self, public_id=None, *, wrapper=False):
+    def _environment(self, public_id=None, *, wrapper=False, identity_mapping=False):
         env = {key: value for key, value in os.environ.items() if key in _ALLOWED_ENV}
         if public_id is not None:
             run_dir, tmp_dir = self._workspace_runtime_dirs(public_id)
             env['XDG_RUNTIME_DIR'] = str(run_dir)
-            env['TMPDIR'] = str(tmp_dir)
+            if identity_mapping:
+                # crun creates intermediate bind-mount mountpoints in TMPDIR
+                # after entering the workspace user namespace (host subordinate
+                # UID), which cannot traverse the private 0700 runtime tree.
+                # Keep Podman's normal host temp directory instead.
+                env['TMPDIR'] = '/tmp' if os.path.isdir('/tmp') else str(tmp_dir)
+            else:
+                env['TMPDIR'] = str(tmp_dir)
         if wrapper:
             # These are the internal variables rootless Podman sets for its
             # re-executed child. The wrapper has already created the matching
@@ -193,7 +250,7 @@ class PodmanRuntime:
             env['_CONTAINERS_ROOTLESS_GID'] = str(os.getegid())
         return env
 
-    def _run_podman(self, args, *, timeout, public_id=None):
+    def _run_podman(self, args, *, timeout, public_id=None, identity_mapping=False):
         self._require_podman()
         try:
             result = subprocess.run(
@@ -202,7 +259,7 @@ class PodmanRuntime:
                 text=True,
                 timeout=timeout,
                 check=False,
-                env=self._environment(public_id),
+                env=self._environment(public_id, identity_mapping=identity_mapping),
                 shell=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -211,8 +268,11 @@ class PodmanRuntime:
             raise RuntimeFailure('Could not start Podman.') from exc
         return result
 
-    def _invoke(self, args, *, timeout=30, public_id=None):
-        result = self._run_podman(args, timeout=timeout, public_id=public_id)
+    def _invoke(self, args, *, timeout=30, public_id=None, identity_mapping=False):
+        result = self._run_podman(
+            args, timeout=timeout, public_id=public_id,
+            identity_mapping=identity_mapping,
+        )
         if result.returncode != 0:
             message = (result.stderr or result.stdout or '').strip().splitlines()
             detail = message[-1][:300] if message else 'no error detail'
@@ -279,17 +339,10 @@ class PodmanRuntime:
             raise BoundaryError('Namespaced workspace container is missing its network namespace argument.')
         return translated
 
-    def build_namespaced_run_argv(self, spec):
-        """Return the fixed argv that runs Podman inside the workspace netns."""
-        if spec.network_namespace is None:
-            raise BoundaryError('A workspace network namespace is required.')
-        namespace = validate_network_namespace(spec.network_namespace)
+    def _wrapped_podman_argv(self, namespace, podman_args):
+        namespace = validate_network_namespace(namespace)
         self._check_namespace_not_host(namespace)
         pid = _namespace_pid(namespace)
-        podman_args = self._translate_run_args_for_netns(
-            self.build_run_args(spec),
-            namespace,
-        )
         return [
             self.nsenter_path,
             '--target', str(pid),
@@ -303,11 +356,220 @@ class PodmanRuntime:
             *podman_args,
         ]
 
-    def build_namespaced_run_env(self, public_id):
+    def build_namespaced_run_argv(self, spec):
+        """Return the fixed argv that runs Podman inside the workspace netns."""
+        if spec.network_namespace is None:
+            raise BoundaryError('A workspace network namespace is required.')
+        namespace = validate_network_namespace(spec.network_namespace)
+        podman_args = self._translate_run_args_for_netns(
+            self.build_run_args(spec),
+            namespace,
+        )
+        return self._wrapped_podman_argv(namespace, podman_args)
+
+    def build_namespaced_run_env(self, public_id, *, identity_mapping=False):
         """Return the sanitized wrapper environment with private runtime dirs."""
-        return self._environment(public_id, wrapper=True)
+        return self._environment(
+            public_id, wrapper=True, identity_mapping=identity_mapping,
+        )
+
+    def _run_wrapped_podman(
+        self, public_id, namespace, identity_mapping, podman_args, *, timeout=60,
+    ):
+        self._require_podman()
+        self._require_wrapper_tool(self.nsenter_path, 'nsenter')
+        self._require_wrapper_tool(self.unshare_path, 'unshare')
+        argv = self._wrapped_podman_argv(namespace, podman_args)
+        env = self.build_namespaced_run_env(
+            public_id, identity_mapping=identity_mapping,
+        )
+        try:
+            return subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                env=env,
+                shell=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeFailure('Podman did not respond in time.') from exc
+        except OSError as exc:
+            raise RuntimeFailure('Could not start the namespace wrapper.') from exc
+
+    # Per-container wrapper namespace state lets later stop/pause/remove
+    # operations re-enter the same workspace user+network namespace.  Rootless
+    # Podman on the host cannot signal a mapped subordinate-UID container
+    # launched inside that namespace directly.
+
+    def _wrapper_state_path(self, public_id):
+        container_name(public_id)
+        return Path(self.runtime_root) / public_id / 'wrapper_state.json'
+
+    def _write_wrapper_state(self, public_id, namespace, identity_mapping):
+        namespace = validate_network_namespace(namespace)
+        self._check_namespace_not_host(namespace)
+        self._workspace_runtime_dirs(public_id)
+        path = self._wrapper_state_path(public_id)
+        payload = json.dumps(
+            {
+                'version': 1,
+                'network_namespace': namespace,
+                'identity_mapping': bool(identity_mapping),
+            },
+            sort_keys=True,
+        ) + '\n'
+        tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, 'O_NOFOLLOW'):
+            flags |= os.O_NOFOLLOW
+        fd = -1
+        try:
+            fd = os.open(tmp, flags, 0o600)
+            os.fchmod(fd, 0o600)
+            os.write(fd, payload.encode('utf-8'))
+            os.fsync(fd)
+            os.close(fd)
+            fd = -1
+            os.replace(tmp, path)
+        except OSError as exc:
+            raise RuntimeFailure(
+                f'Could not record workspace namespace wrapper state: {exc}'
+            ) from exc
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def _read_wrapper_state(self, public_id):
+        path = self._wrapper_state_path(public_id)
+        workspace_dir = path.parent
+        if not os.path.lexists(workspace_dir):
+            return None
+        self._ensure_private_dir(self.runtime_root)
+        self._ensure_private_dir(workspace_dir)
+        flags = os.O_RDONLY
+        if hasattr(os, 'O_NOFOLLOW'):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise RuntimeFailure(
+                f'Could not read workspace namespace wrapper state: {exc}'
+            ) from exc
+        try:
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise RuntimeFailure('Workspace namespace wrapper state must be a regular file.')
+                if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                    raise RuntimeFailure('Workspace namespace wrapper state is not private.')
+                raw = os.read(fd, 4096)
+            except OSError as exc:
+                raise RuntimeFailure(
+                    f'Could not inspect workspace namespace wrapper state: {exc}'
+                ) from exc
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            data = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise RuntimeFailure('Workspace namespace wrapper state is invalid JSON.') from exc
+        if not isinstance(data, dict) or data.get('version') != 1:
+            raise RuntimeFailure('Workspace namespace wrapper state has an unsupported format.')
+        namespace = data.get('network_namespace')
+        try:
+            namespace = validate_network_namespace(namespace)
+        except BoundaryError as exc:
+            raise RuntimeFailure('Workspace namespace wrapper state has an invalid namespace.') from exc
+        if not isinstance(data.get('identity_mapping'), bool):
+            raise RuntimeFailure('Workspace namespace wrapper state is missing identity mapping.')
+        return {
+            'network_namespace': namespace,
+            'identity_mapping': data['identity_mapping'],
+        }
+
+    def _clear_wrapper_state(self, public_id):
+        try:
+            self._wrapper_state_path(public_id).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
+    def _run_container_command(self, args, *, timeout=30, public_id):
+        state = self._read_wrapper_state(public_id)
+        if state is not None:
+            namespace = state['network_namespace']
+            pid = _namespace_pid(namespace)
+            if os.path.exists(f'/proc/{pid}/ns/net'):
+                return self._run_wrapped_podman(
+                    public_id,
+                    namespace,
+                    state['identity_mapping'],
+                    args,
+                    timeout=timeout,
+                )
+            # A stopped container can still be removed by host Podman after
+            # its namespace holder exits; fall through to direct Podman.
+        return self._run_podman(args, timeout=timeout, public_id=public_id)
+
+    def _invoke_container(self, args, *, timeout=30, public_id):
+        result = self._run_container_command(args, timeout=timeout, public_id=public_id)
+        if result.returncode != 0:
+            message = (result.stderr or result.stdout or '').strip().splitlines()
+            detail = message[-1][:300] if message else 'no error detail'
+            raise RuntimeFailure(f'Podman operation failed: {detail}')
+        return result.stdout.strip()
 
     # ------------------------------------------------------------------ api
+
+    def _identity_userns_args(self, spec):
+        if not spec.identity_mapping:
+            return ['--userns=keep-id']
+        supervisor_uid = os.geteuid()
+        supervisor_gid = os.getegid()
+        if spec.subuid_start <= supervisor_uid < spec.subuid_start + spec.subuid_count:
+            raise BoundaryError('Workspace subordinate UID range overlaps the supervisor UID.')
+        if spec.subgid_start <= supervisor_gid < spec.subgid_start + spec.subgid_count:
+            raise BoundaryError('Workspace subordinate GID range overlaps the supervisor GID.')
+        # Rootless Podman inserts an intermediate user namespace; ``@`` host
+        # IDs resolve through it to the HostGuard-allocated subordinate range.
+        # ``--user 0:0`` forces the container init process to run as container
+        # UID/GID 0, i.e. the allocated host subordinate UID/GID, regardless of
+        # an image USER directive.
+        return [
+            '--uidmap', f'0:@{spec.subuid_start}:{spec.subuid_count}',
+            '--gidmap', f'0:@{spec.subgid_start}:{spec.subgid_count}',
+            '--user', '0:0',
+        ]
+
+    def _sync_identity_mounts(self, spec):
+        if not spec.identity_mapping:
+            return None
+        try:
+            return sync_mount_acls(
+                (spec.project_dir, spec.env_dir),
+                workspace_uid=spec.subuid_start,
+                supervisor_uid=os.geteuid(),
+                setfacl_path=self.setfacl_path,
+            )
+        except MountAclError as exc:
+            raise RuntimeFailure(
+                f'Could not prepare identity-mapped workspace mounts: {exc}'
+            ) from exc
 
     def build_run_args(self, spec):
         name = container_name(spec.public_id)
@@ -316,6 +578,11 @@ class PodmanRuntime:
         else:
             namespace = validate_network_namespace(spec.network_namespace)
             network_arg = f'--network=ns:{namespace}'
+        seccomp_option = (
+            self._default_seccomp_option()
+            if spec.identity_mapping
+            else '--security-opt=seccomp=default'
+        )
         return [
             'run', '--detach',
             '--name', name,
@@ -323,13 +590,13 @@ class PodmanRuntime:
             '--restart=no',
             '--label', f'guardian.workspace={spec.public_id}',
             '--label', 'guardian.managed=true',
-            '--userns=keep-id',
+            *self._identity_userns_args(spec),
             '--read-only',
             '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
             '--tmpfs', '/run:rw,nosuid,nodev,size=64m',
             '--cap-drop=ALL',
             '--security-opt=no-new-privileges',
-            '--security-opt=seccomp=default',
+            seccomp_option,
             '--pids-limit', str(PIDS_LIMIT),
             '--memory', f'{spec.memory_mb}m',
             '--memory-swap', f'{spec.memory_mb}m',
@@ -373,12 +640,16 @@ class PodmanRuntime:
 
     def launch(self, spec):
         name = container_name(spec.public_id)
+        self._sync_identity_mounts(spec)
         try:
             if spec.network_namespace is not None:
                 # Build and validate the wrapper before removing any old
                 # container, and never fall back to a direct host Podman run.
                 argv = self.build_namespaced_run_argv(spec)
-                env = self.build_namespaced_run_env(spec.public_id)
+                env = self.build_namespaced_run_env(
+                    spec.public_id, identity_mapping=spec.identity_mapping,
+                )
+                namespace = validate_network_namespace(spec.network_namespace)
                 self.remove(spec.public_id, missing_ok=True)
                 self._require_podman()
                 self._require_wrapper_tool(self.nsenter_path, 'nsenter')
@@ -402,9 +673,26 @@ class PodmanRuntime:
                     detail = message[-1][:300] if message else 'no error detail'
                     raise RuntimeFailure(f'Podman operation failed: {detail}')
                 output = result.stdout.strip()
+                try:
+                    self._write_wrapper_state(
+                        spec.public_id, namespace, spec.identity_mapping,
+                    )
+                except RuntimeFailure:
+                    try:
+                        self._run_wrapped_podman(
+                            spec.public_id, namespace, spec.identity_mapping,
+                            ['rm', '--force', name], timeout=30,
+                        )
+                    except Exception:  # noqa: BLE001 - preserve original error
+                        pass
+                    self._clear_wrapper_state(spec.public_id)
+                    raise
             else:
                 self.remove(spec.public_id, missing_ok=True)
-                output = self._invoke(self.build_run_args(spec), timeout=60, public_id=spec.public_id)
+                output = self._invoke(
+                    self.build_run_args(spec), timeout=60, public_id=spec.public_id,
+                    identity_mapping=spec.identity_mapping,
+                )
         except RuntimeFailure as exc:
             if spec.network_namespace is not None:
                 raise RuntimeFailure(
@@ -415,26 +703,42 @@ class PodmanRuntime:
         return output.splitlines()[-1] if output else name
 
     def pause(self, public_id):
-        self._invoke(['pause', container_name(public_id)], public_id=public_id)
+        self._invoke_container(
+            ['pause', container_name(public_id)], public_id=public_id,
+        )
 
     def unpause(self, public_id):
-        self._invoke(['unpause', container_name(public_id)], public_id=public_id)
+        self._invoke_container(
+            ['unpause', container_name(public_id)], public_id=public_id,
+        )
 
     def stop(self, public_id):
         name = container_name(public_id)
         status = self.status(public_id)
         if status is None:
+            self._clear_wrapper_state(public_id)
             return
         if status == 'paused':
-            self._invoke(['unpause', name], timeout=30, public_id=public_id)
-        self._invoke(['stop', '--time', '10', name], timeout=30, public_id=public_id)
+            self._invoke_container(
+                ['unpause', name], timeout=30, public_id=public_id,
+            )
+        self._invoke_container(
+            ['stop', '--time', '10', name], timeout=30, public_id=public_id,
+        )
+        self._clear_wrapper_state(public_id)
 
     def remove(self, public_id, *, missing_ok=False):
         name = container_name(public_id)
-        result = self._check(['rm', '--force', name], public_id=public_id)
+        result = self._run_container_command(
+            ['rm', '--force', name], timeout=30, public_id=public_id,
+        )
         if result.returncode == 0:
+            self._clear_wrapper_state(public_id)
             return True
         if missing_ok:
+            detail = ((result.stderr or '') + '\n' + (result.stdout or '')).lower()
+            if 'no such container' in detail or 'does not exist' in detail:
+                self._clear_wrapper_state(public_id)
             return False
         detail = (result.stderr or '').strip().splitlines()
         raise RuntimeFailure('Podman could not remove the workspace container: ' + (detail[-1][:300] if detail else 'unknown error'))

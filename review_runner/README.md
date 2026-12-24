@@ -4,17 +4,20 @@ Dynamic and contextual analysis prototype for Guardian Workspaces. It is a
 stdlib-first Python 3.11+ package that snapshots a small project, runs one
 allow-listed command inside a disposable rootless Podman container, compares the
 workspace before and after, and adds deterministic conservative analyzers and
-contextual notes. It also includes a loopback-only synthetic sinkhole fixture and
-an optional (unvalidated) QEMU/KVM VM backend seam.
+contextual notes. It also includes a loopback-only synthetic sinkhole fixture,
+an optional QEMU/KVM VM backend with a Cloud-init guest agent runner, and an
+explicitly opt-in review-only restricted sinkhole network for that VM backend.
 
 > **Status: prototype, not a production sandbox.**
-> This is a disposable rootless container prototype with networking disabled by
-> construction. It is **not** a real VM/KVM out of the box, **not** an
-> escape-proof dynamic sandbox, **not** a real malware scanner, and it performs
+> The default runtime is a disposable rootless container prototype with
+> networking disabled by construction. It is **not** an escape-proof dynamic
+> sandbox, **not** a real malware scanner, and the default container performs
 > **no real network activity**. Only synthetic data and synthetic credentials
-> should be used. The optional VM backend seam requires a caller-supplied qcow2
-> image and guest result retrieval interface; no guest desktop image or guest
-> agent is shipped or validated here.
+> should be used. The optional VM backend requires a caller-supplied qcow2 cloud
+> image (for example Alpine cloud image) with Cloud-init and Python 3; no image
+> binary, guest desktop environment or guest desktop image is shipped here. Its
+> review-only sinkhole network is opt-in, default off, and exposes only a
+> synthetic host-loopback fixture, never real internet access.
 
 ## What is implemented
 
@@ -99,24 +102,47 @@ an optional (unvalidated) QEMU/KVM VM backend seam.
     values are never stored, control characters are stripped, and records are
     returned as defensive copies. Lifecycle is `start()`/`stop()` and context
     manager support.
-  - Intended for local tests/experiments and future local/VM backends. The
+  - Intended for local tests/experiments and the optional VM backend. The
     Podman review container uses `--network=none` and therefore cannot reach
     host loopback; container network isolation is deliberately not weakened and
     no `--sinkhole-url` option is wired into the container runtime.
-- **Optional VM analysis backend seam** (`vm_backend.py`)
+  - The optional VM backend can be explicitly configured with the sinkhole's
+    loopback port to expose a single restricted QEMU `guestfwd` forward and a
+    guest-side `/etc/hosts` mapping for `sinkhole.guardian.invalid`; see the VM
+    backend section below. This review-only mode is off by default.
+- **Optional VM analysis backend and Cloud-init guest agent** (`vm_backend.py`,
+  `guest_agent.py`)
   - `VMReviewBackend` validates a caller-supplied qcow2 analysis base image
-    (regular non-symlink file, `QFI` magic, optional SHA-256 pin) and optional
-    seed ISO, then builds a `guardian_vm_runtime.VMSpec` (sibling `vm_runtime`
-    package import fallback). `guardian_vm_runtime` fixes `-nic none` and the
-    optional seed ISO is attached read-only by that runtime.
+    (regular non-symlink file, `QFI` magic, optional SHA-256 pin), optional
+    seed ISO, optional review-only `sinkhole_port` (default `None`/off), and
+    optional `guest_runner` hook, then builds a `guardian_vm_runtime.VMSpec`
+    (sibling `vm_runtime` package import fallback). `guardian_vm_runtime` keeps
+    the fixed QEMU argv with `-nic none` by default and attaches an optional
+    seed ISO read-only.
+  - `CloudInitGuestRunner` builds a per-run NoCloud seed ISO (via `mkisofs`)
+    containing a fixed Python guest agent (`write_files` + `runcmd`) and
+    returns it to `VMReviewRuntime` as the seed ISO before launch. It writes one
+    bounded job JSON (`command`, timeout, output limits, optional sinkhole
+    config) into the VM's writable output 9p share, waits for the guest agent's
+    atomically written result JSON, removes the control files before diffing,
+    and fails closed if no result arrives within a bounded boot/timeout budget.
+  - The guest agent mounts the `project` and `env` 9p shares as `/workspace`
+    and `/output`, runs the allow-listed `python3 <script.py>` command with a
+    fixed synthetic environment, timeout and bounded stdout/stderr capture,
+    writes result JSON, syncs, and powers the disposable guest off.
   - `VMReviewRuntime` implements the `DisposableRuntime` protocol, stages the
-    project/output directories, launches through `VMRuntime`, calls
-    `pause` to freeze the guest before post-run diffing, and always calls
-    `stop` and `remove` in `finally`. It refuses to run without a configured
-    `guest_runner` result-retrieval interface (raising `VMReviewUnavailable`
-    with no VM launch). No guest agent or desktop image is included or
-    validated; this seam must not be represented as completed real VM dynamic
-    analysis.
+    project/output directories, launches through `VMRuntime`, invokes the guest
+    runner (accepting a custom runner or the `"cloud-init"` mode), tolerates the
+    guest having already powered off before `pause`, and always calls `stop`
+    and `remove` in `finally`. Without a configured `guest_runner` it refuses
+    to launch and raises `VMReviewUnavailable`.
+  - Explicit opt-in sinkhole mode (`sinkhole_port`) replaces `-nic none` with a
+    restricted QEMU user-mode netdev (`restrict=on`) and one
+    `guestfwd` to the host loopback sinkhole via `/usr/bin/nc`; the guest agent
+    configures DHCP, maps `sinkhole.guardian.invalid` in `/etc/hosts`, and
+    external IP traffic was verified unreachable in the real-host test. Results
+    are flagged with metadata `network=review_only_restricted_user_net_sinkhole_only`
+    and a warning network observation.
 - **Contextual explanation layer** (`contextual.py`)
   - Produces grounded `contextual_notes` saying what the code appears to do,
     an alternate benign explanation where relevant, and teaching hints, with
@@ -182,21 +208,29 @@ an optional (unvalidated) QEMU/KVM VM backend seam.
     analysis (including a bounded failed analysis) was attached, `2` for
     configuration/validation errors, and `1` for bridge/API failures.
 - **Tests** (`review_runner/tests/`)
-  - 134 pytest tests using fake runtimes, a fake `podman` executable, fake
-    HTTP openers, a tiny loopback `ThreadingHTTPServer` recording GET/POST
-    review requests, a local `SyntheticSinkhole` HTTP client test suite, a fake
-    `VMRuntime` for VM seam argv/lifecycle tests, and deterministic analyzer
-    tests; no container engine, external network or host code execution is
-    required.
+  - 141 normal pytest tests using fake runtimes, a fake `podman` executable,
+    fake HTTP openers, a tiny loopback `ThreadingHTTPServer` recording GET/POST
+    review requests, a local `SyntheticSinkhole` HTTP client test suite, fake
+    `VMRuntime`/fake guest simulations for VM argv/lifecycle/guest-agent tests,
+    and deterministic analyzer tests; no container engine, image download,
+    external network or host code execution is required.
+  - 2 optional real-host QEMU/KVM tests in `test_real_vm_guest.py` are skipped
+    unless `GUARDIAN_VM_TEST_IMAGE` points at an existing regular non-symlink
+    qcow2 Linux cloud image with Cloud-init and Python 3 (optional
+    `GUARDIAN_VM_TEST_IMAGE_SHA256` pins its digest) and host prerequisites
+    (`/dev/kvm` r/w, `qemu-system-x86_64`, `qemu-img`, `mkisofs`, `/usr/bin/nc`,
+    non-root) are present. They exercise real guest command execution, 9p
+    result retrieval, and opt-in sinkhole reachability with external IP blocked.
 
 ## What is NOT implemented (honest limitations)
 
 - **No real VM or KVM by default.** The default `PodmanRuntime` isolation is
   ordinary OS-level rootless container isolation. There is no dedicated guest
-  kernel, no hypervisor boundary and no hardware virtualization. The optional
-  `vm_backend.py` seam wraps the sibling `vm_runtime` QEMU/KVM engine but has no
-  shipped guest image/agent and is not validated as a working dynamic-analysis
-  VM; without a configured guest result-retrieval interface it fails closed.
+  kernel, no hypervisor boundary and no hardware virtualization unless the
+  caller explicitly configures the optional `VMReviewRuntime` with a qcow2 image.
+  The VM path was validated against a downloaded Alpine 3.21.10 cloud image
+  (non-desktop, no GUI stack), not a desktop guest image; without a configured
+  guest runner the VM backend fails closed.
 - **No escape-proof sandbox claim.** A container kernel/shared-kernel bug,
   Podman/runtime vulnerability, or host misconfiguration is out of scope for
   this prototype. Do not treat the container as an adversarial malware
@@ -225,15 +259,21 @@ an optional (unvalidated) QEMU/KVM VM backend seam.
 - **Synthetic sinkhole is a fixture, not a sandbox network service.** It binds
   only `127.0.0.1`, serves only fake data, stores only bounded sanitized request
   summaries, does no outbound traffic and is not a general proxy. It is not
-  reachable from the `--network=none` Podman review container; using it from a
-  VM or another namespace would require a separate explicit design.
-- **VM backend seam is not validated end-to-end.** No qcow2 analysis desktop
-  image, guest agent, 9p mount units, guest login or output retrieval
-  implementation is included. Tests use a fake `VMRuntime` and fake guest
-  runner to verify spec/argv constraints (`-nic none`, seed ISO, no extra
-  devices) and launch/pause/stop/remove cleanup; they do not prove real guest
-  execution occurred. Base image checks are qcow2 magic plus optional caller
-  SHA-256 pin, not signature verification.
+  reachable from the `--network=none` Podman review container. In the optional
+  VM backend it is reachable only through the explicitly flagged, opt-in
+  restricted QEMU user-mode `guestfwd` (default off); the real-host test
+  verifies the synthetic hostname works while an external IP fails, but this is
+  not a general network sandbox or real internet simulation.
+- **VM/guest path has honest limits.** No qcow2 image binary, desktop image,
+  GUI stack, guest login hardening or snapshot/migration is included. The
+  Cloud-init guest agent is Python 3 + 9p + `mkisofs` based, runs as root inside
+  the disposable guest, relies on a caller-trusted image (qcow2 magic plus
+  optional caller SHA-256 pin, no signature verification), requires host
+  `mkisofs` and `/usr/bin/nc` for sinkhole mode, and allows an extra bounded
+  guest `boot_timeout` before the command timeout begins. The 9p shares are
+  writable host directories and QEMU/KVM/host kernel remain the security
+  boundary. Unit tests use fakes; only the optional real-host tests (skipped
+  unless env/asset configured) prove actual KVM boot and guest execution.
 - **No real malware analysis or intent determination.** Observations and
   contextual notes are descriptive hints only and must never be used as an
   automatic enforcement verdict.
@@ -281,6 +321,7 @@ review_runner/
 │   ├── bridge.py
 │   ├── cli.py
 │   ├── contextual.py
+│   ├── guest_agent.py
 │   ├── http_server.py
 │   ├── runner.py
 │   ├── runtime.py
@@ -294,7 +335,9 @@ review_runner/
     ├── test_analyzers.py
     ├── test_cli.py
     ├── test_contextual.py
+    ├── test_guest_agent.py
     ├── test_http.py
+    ├── test_real_vm_guest.py
     ├── test_runner.py
     ├── test_runtime.py
     ├── test_service.py
@@ -451,9 +494,15 @@ cd platform
 PYTHONPATH=review_runner ./server/.venv/bin/python -m pytest -q review_runner/tests --disable-warnings
 ```
 
-The tests use a fake `podman` executable and an in-process fake runtime; they
-never run submitted code on the host and never open external network
-connections.
+The normal tests use a fake `podman` executable, in-process fake runtimes and
+fake guest simulations; they never run submitted code on the host, never
+download images, and never open external network connections. Optional real
+QEMU/KVM tests are skipped unless configured explicitly:
+
+```bash
+GUARDIAN_VM_TEST_IMAGE=/tmp/opencode/vm-review/alpine-3.21.10-x86_64-bios-cloudinit-r0.qcow2 \
+PYTHONPATH=review_runner ./server/.venv/bin/python -m pytest -q review_runner/tests/test_real_vm_guest.py --disable-warnings
+```
 
 ## Synthetic sinkhole usage (local tests / fixtures only)
 
@@ -469,40 +518,88 @@ with SyntheticSinkhole(port=0, max_records=50) as sinkhole:
 The sinkhole binds only `127.0.0.1`, serves fake data only, never proxies or
 makes outbound requests, and redacts sensitive headers/query values. It is not
 reachable from the `--network=none` Podman review container; use it for local
-clients/tests or a future explicitly designed VM/namespace experiment.
+clients/tests or the optional VM backend's explicitly enabled review-only
+sinkhole network described below.
 
-## Optional VM backend seam
+## Optional VM backend and real guest execution
 
 `vm_backend.VMReviewRuntime` implements the same `DisposableRuntime` protocol
-for the sibling QEMU/KVM `guardian_vm_runtime` engine:
+for the sibling QEMU/KVM `guardian_vm_runtime` engine. A real Cloud-init guest
+runner is included (`guest_agent.CloudInitGuestRunner`), enabled explicitly
+with `guest_runner="cloud-init"` or by passing a `CloudInitGuestRunner`
+instance. A caller must supply a bootable Linux qcow2 cloud image with
+Cloud-init, Python 3 and 9p support; the Alpine 3.21 cloud image was used for
+validation. No image is bundled in the repo.
 
 ```python
 from guardian_review_runner.service import ReviewRunnerService
 from guardian_review_runner.vm_backend import VMReviewRuntime
 
 runtime = VMReviewRuntime(
-    base_image="/path/to/analysis-base.qcow2",
+    base_image="/path/to/alpine-cloud.qcow2",
     base_sha256="<optional 64-char sha256>",
-    seed_iso="/path/to/seed.iso",  # optional
-    state_dir="/path/to/vm-state",
-    guest_runner=my_guest_agent,  # required; no implementation is shipped
+    state_dir="/tmp/guardian-vm-state",
+    guest_runner="cloud-init",      # builds a NoCloud seed ISO per run
+    boot_timeout=60.0,              # bounded extra boot allowance
 )
 service = ReviewRunnerService(runtime=runtime)
 ```
 
 Without `guest_runner`, `run` fails closed with `VMReviewUnavailable` before
-launching. With one, the seam validates the qcow2 base image, builds a `VMSpec`,
-launches through `VMRuntime` (`-nic none`, optional seed ISO), pauses to freeze
-the workspace, and always stops/removes the VM. This path has **not** been
-validated with a real guest desktop image or guest agent.
+launching. With it, the backend validates the qcow2 base image, prepares a
+NoCloud seed ISO containing the fixed agent, builds a `VMSpec`, launches
+through `VMRuntime` (`-nic none` by default), stages one job JSON into the
+output 9p share, retrieves the agent's bounded result JSON, removes control
+files before diffing, pauses the VM (tolerating a guest that already powered
+off), and always stops/removes the VM. The guest agent runs the allow-listed
+command inside the VM as root in a disposable guest; this is still a
+prototype, not a hardened escape-proof sandbox or a desktop environment.
+
+### Review-only sinkhole network (opt-in, default off)
+
+To let a guest reach a synthetic fixture without enabling real internet,
+configure the host loopback sinkhole port explicitly:
+
+```python
+from guardian_review_runner.sinkhole import SyntheticSinkhole
+from guardian_review_runner.vm_backend import VMReviewRuntime
+
+with SyntheticSinkhole(port=0) as sinkhole:
+    runtime = VMReviewRuntime(
+        base_image="/path/to/alpine-cloud.qcow2",
+        state_dir="/tmp/guardian-vm-state",
+        guest_runner="cloud-init",
+        sinkhole_port=sinkhole.port,
+    )
+    # Inside the guest: http://sinkhole.guardian.invalid:8080/... works;
+    # external IP traffic fails (network unreachable).
+```
+
+When `sinkhole_port` is set (on `VMReviewRuntime` or `VMReviewBackend`), the
+fixed QEMU argv replaces `-nic none` with:
+
+```
+-netdev user,id=guardsink,restrict=on,guestfwd=tcp:10.0.2.100:8080-cmd:/usr/bin/nc 127.0.0.1:<sinkhole_port>
+-device virtio-net-pci,netdev=guardsink
+```
+
+The guest agent runs DHCP, maps `sinkhole.guardian.invalid` to `10.0.2.100`
+in `/etc/hosts`, and runs the job. `restrict=on` prevents general host/outside
+routing; only the single synthetic-hostname forward is allowed. The result is
+flagged with `metadata.network=review_only_restricted_user_net_sinkhole_only`
+and a warning `network_policy` observation. This mode is deliberately
+review-only, default off, and not a general VM network feature. A seed ISO
+passed statically to `VMReviewBackend` is overridden when the Cloud-init guest
+runner generates its own seed for the run.
 
 ## Sealed VM provider seam (future work)
 
 `runtime.DisposableRuntime` remains the extension point for a sealed VM
-provider. The runner depends on `prepare` and `run` returning a
-`RuntimeResult`. The `vm_runtime`-backed seam above provides the fixed
-spec/argv/lifecycle adapter, but a complete implementation would still need a
-real guest image, guest agent/result retrieval, in-guest command allow-listing,
-and tested output/diff collection. It must not forward host environment
-variables or expose host paths beyond deliberate disposable shares, and it
-should keep the same "evidence only, never a final decision" contract.
+provider. The runner depends on `prepare` and `run` returning a `RuntimeResult`.
+The `vm_runtime`-backed path above now provides a real Cloud-init guest
+execution contract and optional restricted sinkhole network validated on a
+non-desktop Alpine cloud guest, but a complete production provider would still
+need a hardened/verified desktop image, signature-verified image supply, guest
+isolation hardening, and broader analysis coverage. It must not forward host
+environment variables or expose host paths beyond deliberate disposable shares,
+and it should keep the same "evidence only, never a final decision" contract.

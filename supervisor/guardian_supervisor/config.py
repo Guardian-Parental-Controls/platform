@@ -406,6 +406,7 @@ class SupervisorConfig:
     host_guard_state_dir: Path | None = None
     host_guard_range_size: int = 65536
     host_guard_cgroup_backend: str = 'auto'
+    host_guard_identity_mapping: bool = False
     companion_interval_seconds: int = 30
     package_reporting_enabled: bool = False
     package_gate_data_dir: Path | None = None
@@ -522,6 +523,12 @@ class SupervisorConfig:
                 host_guard_state_dir, 'host_guard_state_dir', workspaces_root,
             )
         object.__setattr__(self, 'host_guard_state_dir', host_guard_state_dir)
+        if not isinstance(self.host_guard_identity_mapping, bool):
+            raise ConfigError('host_guard_identity_mapping must be a boolean.')
+        if self.host_guard_identity_mapping and not self.host_guard_enabled:
+            raise ConfigError(
+                'host_guard_identity_mapping requires host_guard_enabled to be true.'
+            )
 
         if not isinstance(self.package_reporting_enabled, bool):
             raise ConfigError('package_reporting_enabled must be a boolean.')
@@ -574,6 +581,7 @@ class SupervisorConfig:
                     net_dns_servers=None, net_enforce_state_dir=None,
                     host_guard_enabled=None, host_guard_state_dir=None,
                     host_guard_range_size=None, host_guard_cgroup_backend=None,
+                    host_guard_identity_mapping=None,
                     companion_interval_seconds=None, package_reporting_enabled=None,
                     package_gate_data_dir=None, package_gate_workspace_id=None,
                     review_worker_enabled=None, review_worker_command=None,
@@ -636,6 +644,15 @@ class SupervisorConfig:
         if host_guard_cgroup_backend is None:
             host_guard_cgroup_backend = (
                 env.get('GUARDIAN_SUPERVISOR_HOST_GUARD_CGROUP_BACKEND') or 'auto'
+            )
+        if host_guard_identity_mapping is None:
+            raw_identity_mapping = env.get('GUARDIAN_SUPERVISOR_HOST_GUARD_IDENTITY_MAPPING')
+            host_guard_identity_mapping = (
+                False if raw_identity_mapping is None
+                else _parse_bool(
+                    raw_identity_mapping,
+                    'GUARDIAN_SUPERVISOR_HOST_GUARD_IDENTITY_MAPPING',
+                )
             )
         if companion_interval_seconds is None:
             raw_companion_interval = env.get('GUARDIAN_SUPERVISOR_COMPANION_INTERVAL')
@@ -727,6 +744,9 @@ class SupervisorConfig:
                 65536 if host_guard_range_size is None else host_guard_range_size
             ),
             host_guard_cgroup_backend=host_guard_cgroup_backend,
+            host_guard_identity_mapping=(
+                False if host_guard_identity_mapping is None else host_guard_identity_mapping
+            ),
             companion_interval_seconds=(
                 30 if companion_interval_seconds is None else companion_interval_seconds
             ),

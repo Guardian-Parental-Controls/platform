@@ -31,6 +31,10 @@ class InsufficientSubordinateIdsError(IdentityError):
     """Raised when no subordinate range of the requested size is available."""
 
 
+class IdentityMappingError(IdentityError):
+    """Raised when a workspace identity mapping cannot be verified for a process."""
+
+
 class LimitError(HostGuardError):
     """Raised when cgroup/resource limits are outside the allowed bounds."""
 

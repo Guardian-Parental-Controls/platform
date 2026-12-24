@@ -22,6 +22,16 @@ SEED_NAME = 'seed.iso'
 
 QCOW2_MAGIC = b'QFI\xfb'
 
+# Fixed review-only sinkhole network constants. The guest sees a single
+# synthetic hostname mapped to a dedicated guestfwd address; QEMU spawns the
+# fixed host netcat command per connection to the host loopback sinkhole.
+SINKHOLE_NETDEV_ID = 'guardsink'
+SINKHOLE_GUEST_HOST = 'sinkhole.guardian.invalid'
+SINKHOLE_GUEST_IP = '10.0.2.100'
+SINKHOLE_GUEST_PORT = 8080
+SINKHOLE_HOST = '127.0.0.1'
+SINKHOLE_NETCAT_PATH = '/usr/bin/nc'
+
 # Only variables that a local QEMU/qemu-img process may reasonably need.
 # Supervisor tokens, credentials, proxies and unrelated parent variables are
 # deliberately not forwarded.
@@ -64,8 +74,9 @@ def vm_paths(vm_dir):
 def build_vm_argv(spec, vm_dir):
     """Build the complete QEMU argument vector (without the executable).
 
-    This is pure and deliberately fixed: callers cannot add devices, network
-    backends, arbitrary mounts, USB/GPU passthrough or extra VNC binds.
+    This is pure and deliberately fixed: callers cannot add arbitrary devices,
+    network backends, mounts, USB/GPU passthrough or extra VNC binds. The only
+    optional network path is the fixed review-only restricted sinkhole netdev.
     """
     if not isinstance(spec, VMSpec):
         raise BoundaryError('Expected a VMSpec.')
@@ -84,7 +95,22 @@ def build_vm_argv(spec, vm_dir):
         '-m', str(spec.memory_mb),
         '-nodefaults',
         '-no-user-config',
-        '-nic', 'none',
+    ]
+    sinkhole_port = getattr(spec, 'sinkhole_port', None)
+    if sinkhole_port is None:
+        argv += ['-nic', 'none']
+    else:
+        # Explicit review-only sinkhole network: restrict=on blocks host/other
+        # network access, while guestfwd exposes exactly one loopback forward.
+        forward = (
+            f'tcp:{SINKHOLE_GUEST_IP}:{SINKHOLE_GUEST_PORT}-cmd:'
+            f'{SINKHOLE_NETCAT_PATH} {SINKHOLE_HOST} {sinkhole_port}'
+        )
+        argv += [
+            '-netdev', f'user,id={SINKHOLE_NETDEV_ID},restrict=on,guestfwd={forward}',
+            '-device', f'virtio-net-pci,netdev={SINKHOLE_NETDEV_ID}',
+        ]
+    argv += [
         '-drive', f'file={paths["overlay"]},if=virtio,format=qcow2',
         '-virtfs', f'local,path={spec.project_dir},mount_tag=project,security_model=none,readonly=off',
         '-virtfs', f'local,path={spec.env_dir},mount_tag=env,security_model=none,readonly=off',

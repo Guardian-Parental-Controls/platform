@@ -389,12 +389,22 @@ def _build_observations(
     analyzer_findings: Iterable[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     obs = _ObservationBuilder()
-    obs.add(
-        "network_policy",
-        "info",
-        "Network is disabled by construction: the container was started with "
-        "--network=none, so no inbound or outbound network traffic was available.",
-    )
+    if getattr(runtime_result, "network_mode", None) == "review_only_restricted_user_net_sinkhole_only":
+        obs.add(
+            "network_policy",
+            "warning",
+            "Network is restricted to the opt-in synthetic review sinkhole over a "
+            "QEMU user-mode network (restrict=on with a single guestfwd forward to "
+            "host loopback); no external or real internet reachability is configured. "
+            "This is a review-only fixture, not general network access.",
+        )
+    else:
+        obs.add(
+            "network_policy",
+            "info",
+            "Network is disabled by construction: the container was started with "
+            "--network=none, so no inbound or outbound network traffic was available.",
+        )
 
     indicator_count = 0
     for stream_name, text in (("stdout", runtime_result.stdout), ("stderr", runtime_result.stderr)):

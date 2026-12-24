@@ -109,7 +109,10 @@ REQUIRED_PATHS = ['docs/guardian-workspaces-mvp.md',
  'review_runner/guardian_review_runner/analyzers.py',
  'review_runner/guardian_review_runner/sinkhole.py',
  'review_runner/guardian_review_runner/vm_backend.py',
- 'supervisor/guardian_supervisor/companions.py']
+ 'supervisor/guardian_supervisor/companions.py',
+ 'vm_runtime/tests/test_sinkhole_network.py',
+ 'review_runner/guardian_review_runner/guest_agent.py',
+ 'supervisor/guardian_supervisor/mount_acl.py']
 
 RUNTIME_FLAG_FILES = {'supervisor/guardian_supervisor/runtime.py': ['--network=none',
                                                '--pull=never',

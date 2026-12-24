@@ -9,7 +9,9 @@ It provides:
 
 1. **Subordinate UID/GID identity allocation** from `/etc/subuid` and
    `/etc/subgid`, with deterministic, non-overlapping, persistent reservations
-   per workspace, plus Podman `--uidmap`/`--gidmap` and backing-path helpers.
+   per workspace, rootless-Podman `--uidmap`/`--gidmap` argument helpers,
+   mapping-layout reporting, `/proc` process host-ID verification and
+   backing-path helpers.
 2. **Kernel cgroup v2 enforcement** through a transient systemd user unit
    (`MemoryMax`, `MemorySwapMax=0`, `CPUQuota`, `TasksMax`, `RuntimeMaxSec`) or
    a directly managed delegated cgroup v2 subtree
@@ -57,19 +59,25 @@ Allocation behaviour:
 ### What this is and is not
 
 The allocated IDs are **subordinate host UID/GIDs authorized for the current
-rootless user via newuidmap/newgidmap**. They can be mapped into a user
-namespace (for example `--uidmap 0:<subuid_start>:<count> --gidmap
-0:<subgid_start>:<count>`). This package **does not**:
+rootless user via newuidmap/newgidmap**. Rootless Podman can map them into a
+container user namespace with explicit mappings (rootless Podman resolves host
+IDs through an intermediate namespace, so `@<host_id>` specs are used). The
+optional supervisor integration applies them when
+`--host-guard-identity-mapping` is enabled and verifies the host-visible
+process IDs. This package itself **does not**:
 
 - create a Linux account or `/etc/passwd` entry (that requires root);
 - give the workspace a separate host login identity from the host user;
-- make files owned by the host user appear as subordinate IDs on the host
-  unless an idmapped mount or explicit chown/mapping is used—bind-mounted host
-  files remain owned by the host user (UID 1000 on this host);
+- implement idmapped mounts: rootless `mount_setattr` ID-mapping is not
+  permitted on this kernel/host and Podman documents bind `idmap` as
+  rootful-only. The supervisor instead synchronizes POSIX ACLs on the
+  bind-mounted `project`/`env` trees so both the supervisor and workspace UIDs
+  can read/write files;
 - escape or change the rootless host user's privileges; the host process is
-  still the unprivileged `jordanh` user, and a rootless container mapping
-  container UID 0 to a subordinate host ID does not gain host-root rights;
-- automatically integrate with Podman or the supervisor.
+  still an unprivileged user namespace credential, and mapping container UID 0
+  to a subordinate host ID does not gain host-root rights;
+- apply mappings by itself: callers must pass the returned Podman arguments
+  and verify the launched process with `verify_process_identity`.
 
 Helpers:
 
@@ -78,11 +86,27 @@ uid_map_spec(identity)                 # "0:<subuid_start>:<subuid_count>"
 gid_map_spec(identity)                 # "0:<subgid_start>:<subgid_count>"
 uid_map_arguments(identity)            # ["--uidmap", "..."]
 gid_map_arguments(identity)            # ["--gidmap", "..."]
-idmap_arguments(identity)              # both fragments
+idmap_arguments(identity)              # both literal map fragments
+podman_uid_map_spec(identity)          # "0:@<subuid_start>:<subuid_count>"
+podman_gid_map_spec(identity)          # "0:@<subgid_start>:<subgid_count>"
+podman_uid_map_arguments(identity)     # ["--uidmap", "..."]
+podman_gid_map_arguments(identity)     # ["--gidmap", "..."]
+podman_idmap_arguments(identity)       # both rootless-Podman fragments
+mapping_layout(identity)               # expected host/container IDs + args
+process_host_identity(pid)             # /proc/<pid>/status Uid/Gid reader
+verify_process_identity(pid, identity) # fail-closed range/supervisor check
 backing_storage_dir(identity, root)    # root/identities/<public_id>
 ensure_identity_storage(identity, root)# creates private 0700 directory
 identity_environment(identity, storage_root=None)
 ```
+
+`podman_*` helpers emit rootless-Podman `@<host_id>` specs for container UID/GID
+0 mapped to the allocated subordinate start/count. `verify_process_identity`
+reads `/proc/<pid>/status` and requires every real/effective/saved/fs UID and
+GID to lie inside the allocated subordinate ranges and the effective IDs to
+differ from the supervisor IDs; any mismatch raises `IdentityMappingError`.
+`mapping_layout` reports the expected container/host IDs, Podman arguments,
+supervisor IDs and `idmapped_mounts: false`.
 
 `identity_environment` returns `GUARDIAN_WORKSPACE_ID`, `GUARDIAN_HOST_USER`,
 `GUARDIAN_SUBUID_START/COUNT`, `GUARDIAN_SUBGID_START/COUNT`, `GUARDIAN_UIDMAP`,
@@ -274,10 +298,11 @@ Run from `platform`:
 
 ```bash
 PYTHONPATH=host_guard ./server/.venv/bin/python -m pytest -q host_guard/tests --disable-warnings
-# 126 passed (includes 6 real-host tests; no skips on this host)
+# 132 passed (includes 7 real-host tests; no skips on this host)
+PYTHONPATH=host_guard ./server/.venv/bin/python -m pytest -q host_guard/tests/test_real_host.py
 ```
 
-Unit tests (120 tests) use fake systemd scripts (logging argv and simulating
+Unit tests (125 tests) use fake systemd scripts (logging argv and simulating
 unit state/control-group dirs), an in-memory cgroup FS, synthetic
 `subuid`/`subgid` files and monkeypatched `os.kill` to cover validation,
 collision/insufficiency, locking/concurrency, permissions/symlinks, state
@@ -331,22 +356,47 @@ The real-host tests in `tests/test_real_host.py` actually verified:
 7. Real `systemctl --user set-property` with `MemoryMax`, `MemorySwapMax`,
    `CPUQuota`, `TasksMax` returned success and read back; setting
    `RuntimeMaxSec` via `set-property` failed as documented.
+8. **Real rootless Podman mapped identity**: allocated a 1024-ID subordinate
+   range from `/etc/subuid`/`/etc/subgid`, launched a local Python container
+   with `--uidmap 0:@<subuid_start>:1024 --gidmap 0:@<subgid_start>:1024
+   --user 0:0 --network=none --read-only --cap-drop=ALL`, read host
+   `/proc/<pid>/status` via `verify_process_identity` and confirmed the
+   container init process host UID/GID equal the allocated subordinate starts
+   (`524288`/`524288`), inside the reserved range and different from
+   supervisor `jordanh` UID/GID `1000`/`1000`; removed the container and
+   released the allocation. (The supervisor real-host tests additionally
+   verify writable `project`/`env` mounts, supervisor/container file ownership,
+   ACL cleanup and the enforced network namespace wrapper.)
 
-### Explicitly not verified
+### Explicit limitations and things not verified
 
-- Launching a Podman container with `idmap_arguments(identity)`/`--uidmap`
-  against the allocated range was **not** executed (no container/image flow
-  was run). The mapping helper is a pure argv/spec generator. The optional
-  supervisor integration reserves/report the range and enforces cgroup limits
-  but deliberately leaves Podman `--userns=keep-id` unchanged and does not
-  apply `--uidmap`/`--gidmap` to existing bind mounts.
-- Rootless Podman cgroup nesting inside the systemd workspace unit was not
-  verified; Podman may create its own user-manager scope. No claim is made that
-  `attach(pid)` or launching Podman under the unit captures every Podman child
-  without supervisor-side verification.
-- No host Linux account or `/etc/passwd` entry is created; no idmapped mounts
-  or host file-ownership translation is implemented. Rootless host processes
-  and bind-mounted files remain owned by `jordanh`.
+- **No rootless idmapped mounts.** `mount --bind --map-users=...` inside a
+  rootless user namespace failed with `mount_setattr() failed: cannot set
+  ID-mapping: Operation not permitted` on this host, and Podman documents the
+  volume `idmap` option as rootful-only. The supervisor therefore applies POSIX
+  ACLs (`setfacl`) instead. Files created inside a mapped container are owned
+  by the workspace subordinate UID/GID on the host; the supervisor retains
+  access via ACL entries, but container code that explicitly `chmod`s its own
+  files/directories to remove ACL access cannot be repaired by the supervisor
+  because it is not the file owner.
+- **No Linux account / host login identity.** No `/etc/passwd` entry or host
+  account is created. The mapped workspace process is still an unprivileged
+  rootless user namespace process; only its host-visible UID/GID credentials
+  are mapped to the allocated subordinate range. VM profiles do not map
+  subordinate identities and fail closed if mapping is requested.
+- **Cgroup scope nesting remains unverified.** Rootless Podman cgroup nesting
+  inside the systemd workspace unit was not verified end-to-end; Podman may
+  create its own user-manager scope. No claim is made that `attach(pid)` or
+  launching Podman under the unit captures every Podman child without
+  supervisor-side verification.
+- **Mapped namespace wrapper state.** Mapped containers launched inside the
+  enforced network namespace wrapper store a private wrapper-state file so
+  stop/pause/remove can re-enter that user+net namespace; host Podman cannot
+  reliably signal the subordinate-UID process directly. If that private state
+  or holder namespace is removed while a mapped container still runs, cleanup
+  fails closed. Mapped runs also use host `/tmp` for `TMPDIR` because crun's
+  intermediate mountpoint helper cannot traverse the supervisor's private
+  `0700` runtime directory after entering the workspace user namespace.
 - The direct cgroup backend does **not** enforce `RuntimeMaxSec` (no timer).
 - The systemd user manager reports `degraded` (unrelated user units/services);
   transient units work, but this is not a claim of a fully healthy session.
@@ -358,6 +408,11 @@ can call `HostGuard.prepare`, `HostGuard.attach`, `HostGuard.status` and
 `HostGuard.cleanup` around workspace launch/stop/reset/delete/limit/crash
 recovery, and `--preflight` / `HostGuard.preflight()` probe identity range
 availability and cgroup backend capability without allocating or starting a
-scope. Integration tests use fakes for systemd/cgroup/PID attachment; real
-Podman `--uidmap`/`--gidmap` and Podman-under-unit cgroup nesting remain
-unverified as documented above.
+scope. With the separate opt-in `--host-guard-identity-mapping`, the supervisor
+uses `podman_idmap_arguments`/`mapping_layout`, applies mount ACLs and calls
+`verify_process_identity` on the runtime PID, failing closed on mismatch. Its
+real-host test `supervisor/tests/test_identity_mapping_real_host.py` verified
+host UID/GID `524288`/`524288` for direct and enforced-network-namespace
+containers, container-created file ownership `524288:524288`, supervisor ACL
+read/write, and stop/remove/workspace cleanup. Podman-under-unit cgroup nesting
+remains unverified as documented above.

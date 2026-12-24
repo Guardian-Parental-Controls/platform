@@ -49,9 +49,15 @@ It cannot send commands, environment variables, mounts or image URLs.
   a per-workspace subordinate UID/GID range from `/etc/subuid` and
   `/etc/subgid`, start a bounded systemd user scope or delegated cgroup v2
   subtree derived from policy CPU/memory/PIDs/session limits, and attach the
-  launched container or VM process PID. Failures to prepare or attach fail
-  closed and clean up the runtime; identity and scope state is released on
-  stop, reset, delete, display limits, gateway-failure stop and crash recovery.
+  launched container or VM process PID. With the additional opt-in
+  `--host-guard-identity-mapping`, rootless Podman containers actually run
+  with that subordinate UID/GID mapped (`--uidmap`/`--gidmap` + `--user 0:0`),
+  POSIX ACLs keep the `project`/`env` bind mounts writable for both the
+  supervisor and workspace, and the launched host PID's UID/GID are verified
+  against the allocated range. Failures to prepare, attach, apply mounts or
+  verify the mapped host identity fail closed and clean up the runtime;
+  identity and scope state is released on stop, reset, delete, display limits,
+  gateway-failure stop and crash recovery.
 - Creates bounded, symlink-safe project snapshots on stop, limit expiry and
   pre-reset; detects an unclean previous service exit on startup, stops any
   running container, restores a missing project from the latest snapshot where
@@ -134,11 +140,13 @@ Disabled by default so existing behavior is unchanged. Enable with
 `state_dir/host_guard`), `--host-guard-range-size N` (default `65536`,
 validated `1..4294967295`; choose a smaller size such as `4096` when the host
 subuid block must be shared by multiple workspaces), and
-`--host-guard-cgroup-backend auto|systemd|cgroup` (default `auto`). Matching
-environment variables are `GUARDIAN_SUPERVISOR_HOST_GUARD`,
+`--host-guard-cgroup-backend auto|systemd|cgroup` (default `auto`), plus the
+opt-in `--host-guard-identity-mapping` (requires `--host-guard`; default off).
+Matching environment variables are `GUARDIAN_SUPERVISOR_HOST_GUARD`,
 `GUARDIAN_SUPERVISOR_HOST_GUARD_STATE_DIR`,
-`GUARDIAN_SUPERVISOR_HOST_GUARD_RANGE_SIZE` and
-`GUARDIAN_SUPERVISOR_HOST_GUARD_CGROUP_BACKEND`.
+`GUARDIAN_SUPERVISOR_HOST_GUARD_RANGE_SIZE`,
+`GUARDIAN_SUPERVISOR_HOST_GUARD_CGROUP_BACKEND` and
+`GUARDIAN_SUPERVISOR_HOST_GUARD_IDENTITY_MAPPING`.
 
 When enabled, each launch calls `HostGuard.prepare(public_id, policy,
 range_size=...)` before `runtime.launch`, deriving limits from the bootstrap
@@ -165,25 +173,83 @@ launch is required. The direct `cgroup` backend enforces CPU/memory/swap/PIDs
 only and reports `timer_enforced: false`; the supervisor's polling session
 limit still applies.
 
+### Optional subordinate identity mapping (`--host-guard-identity-mapping`)
+
+With `--host-guard --host-guard-identity-mapping` (and optionally a smaller
+`--host-guard-range-size`, e.g. `--host-guard-range-size 4096`), each rootless
+Podman launch:
+
+1. Prepares the `HostGuard` identity/scope as above and builds the runtime spec
+   with the allocated `subuid_start/count` and `subgid_start/count`.
+2. Runs Podman with `--uidmap 0:@<subuid_start>:<count>` and
+   `--gidmap 0:@<subgid_start>:<count>` (rootless `@` host-ID resolution) plus
+   `--user 0:0` instead of `--userns=keep-id`, while keeping the fixed
+   read-only rootfs, tmpfs, `--cap-drop=ALL`, `no-new-privileges`, seccomp,
+   PID/memory/CPU limits, `--pull=never`, private bind mounts and enforced
+   network namespace wrapper unchanged. The container's host-visible UID/GID
+   is the allocated subordinate range start, not the supervisor UID/GID.
+3. Synchronizes POSIX ACLs on `project` and `env` with the mapped workspace UID
+   and the supervisor UID (owner/default named-user entries and ACL mask), so
+   container-created files remain readable/writable/deletable by the
+   supervisor and supervisor-created files remain writable by the container.
+   Rootless idmapped mounts are not available on this host, so ACLs are the
+   verified mechanism rather than idmapped mounts.
+4. Verifies the launched runtime PID's host UID/GID by reading
+   `/proc/<pid>/status`: every real/effective/saved/fs UID and GID must lie in
+   the allocated subordinate ranges and must differ from the supervisor IDs.
+   On mismatch, launch fails closed: the runtime is stopped/removed, guard and
+   network state are cleaned up, and the error is audited. Existing
+   running/restarted mapped containers are re-verified; failure stops them via
+   the local restart-block path.
+
+Mapped containers launched inside the enforced namespace wrapper persist a
+private `0600` wrapper-state file under the workspace runtime directory. Stop,
+pause/unpause and remove re-enter that saved user+net namespace through the
+fixed `nsenter`/`unshare` wrapper because host-side Podman cannot signal the
+subordinate-UID process directly. Host-visible `TMPDIR` for mapped runs is
+`/tmp` (not the private `0700` runtime temp dir) because crun creates
+intermediate bind-mount mountpoints after entering the workspace user
+namespace and cannot traverse the supervisor's private tree. Preflight when
+mapping is enabled additionally requires executable `newuidmap`, `newgidmap`
+and `setfacl`.
+
 `_resources()['host_guard']` reports honest status fields: `enabled`,
 `status`, `host_user`, allocated `subuid_*`/`subgid_*` range, configured and
 resolved `backend`, systemd `unit` or cgroup path, `scope_active`,
-`timer_enforced`, `limits`, and `runtime_uidmap_applied: false`.
+`timer_enforced`, `limits`, `identity_mapping_requested`,
+`runtime_uidmap_applied` (true only after verification against an active
+scope), `runtime_process` (`pid`, `host_uid`, `host_gid`, `host_uids`,
+`host_gids`) and `mapping_layout` (Podman specs/arguments and expected host
+IDs) when applied, plus an `identity_note` describing the actual state.
 
 Honest limits and what is **not** provided:
 
-- **Rootless host identity is unchanged.** `guardian_host_guard` reserves
-  subordinate UID/GID ranges authorized by `/etc/subuid`/`/etc/subgid` for the
-  existing host user via `newuidmap`/`newgidmap`; it does not create a Linux
-  account, give the workspace a separate host login identity, or raise the
-  host process above the unprivileged supervisor user. No idmapped mounts are
-  implemented, so bind-mounted `project`/`env` files remain owned by the host
-  user.
-- **Podman/VM user namespace mapping is not applied.** The supervisor leaves
-  `--userns=keep-id` and the fixed network wrapper argv unchanged; it does not
-  pass `--uidmap`/`--gidmap`, so the allocated subuid/subgid range is reserved
-  and reported but not mapped into the container user namespace. Reporting
-  this as full dedicated kernel identity would be false.
+- **Rootless host identity mapping has real host-UID effect but no Linux
+  account.** With `--host-guard-identity-mapping`, the verified rootless
+  container process host credentials are subordinate UIDs/GIDs from
+  `/etc/subuid`/`/etc/subgid` (not the supervisor UID/GID), using rootless
+  `newuidmap`/`newgidmap` semantics. It still does not create a Linux account
+  or `/etc/passwd` entry and remains an unprivileged rootless process; it is
+  not a separate host login identity. Without the mapping flag (default),
+  `--userns=keep-id` leaves the process on the supervisor host UID/GID and the
+  old limitation applies.
+- **No rootless idmapped mounts.** Unprivileged `mount_setattr` ID-mapping
+  fails with `Operation not permitted` on this kernel/host and Podman
+  documents its bind-mount `idmap` option as rootful-only. Bind mounts
+  therefore use POSIX ACLs instead. Files created inside the container are
+  owned by the workspace subordinate UID/GID on the host and the supervisor
+  retains named-user ACL access; if container code explicitly changes its own
+  file/directory modes to remove ACL/group access (for example `chmod 000`),
+  the supervisor cannot chmod them back because it is not their owner. That
+  can break snapshots/cleanup and is a remaining rootless/idmap limitation.
+- **VM profiles cannot use subordinate identity mapping.** Enabling
+  `--host-guard-identity-mapping` with a `kvm-vm` profile fails closed; QEMU
+  runs as the unprivileged service user and no guest UID-range mapping is
+  claimed. Network-enforced mapped containers also rely on the saved wrapper
+  state; if that state is corrupted, the holder namespace exits, or the
+  private runtime state is removed while a mapped container still runs,
+  lifecycle/cleanup operations fail closed rather than silently using host
+  networking or supervisor UID signals.
 - **Cgroup attachment scope.** The supervisor attaches the verified container
   init PID (or verified QEMU PID) and relies on cgroup inheritance for its
   children. It does not independently enumerate/attach conmon or every
@@ -338,12 +404,15 @@ command. Disabled companions are reported as warnings.
 
 Do **not** describe this as complete isolation or as making a workspace "safe".
 
-- Workspaces still share the supervisor's host UID and host process user.
-  Optional `guardian_host_guard` reserves per-workspace subordinate UID/GID
-  ranges and enforces cgroup/systemd CPU/memory/PID/timer bounds, but it does
-  not create per-workspace host accounts and does not yet apply Podman
-  `--uidmap`/`--gidmap` or idmapped mounts; bind-mounted host files remain
-  owned by the supervisor user.
+- Default workspaces share the supervisor's host UID. Optional
+  `guardian_host_guard` reserves per-workspace subordinate UID/GID ranges and
+  enforces cgroup/systemd CPU/memory/PID/timer bounds. With
+  `--host-guard-identity-mapping`, rootless Podman containers actually run
+  with the allocated subordinate host UID/GID (verified via `/proc`) and bind
+  mounts use POSIX ACLs because rootless idmapped mounts are unavailable. It
+  still creates no host Linux account, does not map VM profiles, and explicit
+  container `chmod` can remove supervisor ACL access; see the host guard
+  limits above.
 - Container profiles default to no network (`--network=none`). Optional
   `guardian_net_enforce` wiring supplies a rootless gateway-only namespace
   through the tested `nsenter`/`unshare` wrapper. `network_runtime_label`
@@ -399,6 +468,9 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
   configured `host_guard_range_size` per workspace, plus a usable systemd user
   manager (`systemd-run`/`systemctl --user`) and/or a user-owned writable
   delegated cgroup v2 subtree with `cpu`, `memory` and `pids` controllers.
+  With `--host-guard-identity-mapping`, also executable `newuidmap`,
+  `newgidmap` and `setfacl`, plus an accessible host `/tmp` for mapped
+  container mount helpers.
 
 ## Configure
 ```bash
@@ -523,8 +595,9 @@ catalogue/trusted keys when configured, QEMU/qemu-img/KVM availability,
 required network enforcement tools (`nft`, `unshare`, `nsenter`, `pasta`, `ip`)
 and its state directory when enabled, host guard private state directory,
 subordinate UID/GID availability for the configured range and
-systemd/delegated-cgroup backend capability when enabled, and, when configured,
-gateway admin reachability. Passing preflight is an installation check, not a security
+systemd/delegated-cgroup backend capability when enabled, identity-mapping
+tool availability (`newuidmap`, `newgidmap`, `setfacl`) when enabled, and, when
+configured, gateway admin reachability. Passing preflight is an installation check, not a security
 certification. `--gateway-admin-url` and `--gateway-admin-token-file` (or
 `GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_URL` and
 `GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_TOKEN_FILE`) are optional and accept only
@@ -551,12 +624,28 @@ for a dedicated rootless account.
 ## Tests
 ```bash
 cd platform
-PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q supervisor/tests
+PYTHONPATH=supervisor:host_guard:net_enforce ./server/.venv/bin/python -m pytest -q supervisor/tests
+# 135 passed on this host (includes 3 real-host container tests)
 PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q server/tests/test_workspace_supervisor_integration.py
 ```
+
 The integration test runs the real Flask app over HTTP and verifies key
 registration, state reporting, launch/pause reconciliation and signed audit
 batch chain continuation end to end.
+
+Real-host identity mapping verification (allocates a real subordinate range,
+launches a rootless Podman container with it, checks host `/proc` UID/GID,
+project/env ACL writes and both direct and enforced-network-wrapper cleanup):
+```bash
+PYTHONPATH=supervisor:host_guard:net_enforce ./server/.venv/bin/python -m pytest -q \
+  supervisor/tests/test_identity_mapping_real_host.py
+```
+On this Fedora 45 host (rootless Podman 6.2.1, `jordanh:524288:65536`), both
+real-host tests passed: the workspace PID reported host UID/GID `524288`
+(inside the allocated range, not supervisor `1000`), container-created files
+were owned `524288:524288` and writable by the supervisor through ACLs, and
+stop/remove/workspace deletion succeeded directly and inside an enforced
+`nsenter`/`unshare` user+net namespace.
 
 `test_network_enforcement_real_host.py` launches a real rootless container
 through `PodmanRuntime` with `guardian_net_enforce`, using a locally built probe

@@ -6,16 +6,21 @@ from ``platform/vm_runtime`` or installed) to the review runner's
 dynamic-analysis implementation:
 
 * A caller must supply an existing qcow2 analysis base image (optionally pinned
-  by SHA-256) and, for guest execution, an explicit guest agent/result-retrieval
-  interface. No guest desktop image or guest agent is shipped here.
+  by SHA-256) and, for guest execution, a guest runner. A real Cloud-init guest
+  runner (:class:`guardian_review_runner.guest_agent.CloudInitGuestRunner`) is
+  included and works with a caller-supplied Linux qcow2 image that has
+  cloud-init and Python 3 (for example an Alpine cloud image), but no image
+  binary is shipped here and no desktop environment is included.
 * Without a configured guest runner, ``run`` fails closed with
   :class:`VMReviewUnavailable` and does not launch a VM or pretend that dynamic
   analysis occurred.
 * When configured, the backend builds a ``VMSpec``, launches through
-  ``guardian_vm_runtime.VMRuntime`` (which fixes ``-nic none``, so no network
-  device is present), optionally attaches a seed ISO, pauses the VM after guest
-  execution to freeze the 9p-mounted workspace, and always stops and removes the
-  VM state in ``finally``.
+  ``guardian_vm_runtime.VMRuntime`` (which fixes ``-nic none`` by default, so no
+  network device is present), optionally attaches a seed ISO, pauses the VM after
+  guest execution to freeze the 9p-mounted workspace, and always stops and
+  removes the VM state in ``finally``. Explicit opt-in sinkhole mode replaces
+  ``-nic none`` with one restricted QEMU user-mode forward to a host loopback
+  synthetic sinkhole; it never enables general host or internet networking.
 """
 
 from __future__ import annotations
@@ -42,11 +47,18 @@ from .runtime import (
     RuntimeUnavailable,
     RuntimeValidationError,
 )
+from .guest_agent import (
+    CloudInitGuestRunner,
+    DEFAULT_GUEST_BOOT_TIMEOUT,
+    GuestAgentError,
+)
 from .snapshot import SnapshotError, SnapshotLimits, copy_regular_tree
 
-VM_RUNTIME_KIND = "qemu-kvm-vm-review-seam-unvalidated"
-VM_ISOLATION_KIND = "kvm_vm_review_seam_guest_agent_not_validated"
+VM_RUNTIME_KIND = "qemu-kvm-vm-review-guest-agent"
+VM_ISOLATION_KIND = "kvm_vm_cloud_init_guest_agent_not_desktop_hardened"
 VM_NETWORK_MODE = "disabled_by_construction_nic_none"
+VM_SINKHOLE_NETWORK_MODE = "review_only_restricted_user_net_sinkhole_only"
+_SEED_UNSET = object()
 QCOW2_MAGIC = b"QFI\xfb"
 PUBLIC_ID_RE = re.compile(r"^ws_[A-Za-z0-9_-]{12,32}$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -208,12 +220,22 @@ class VMReviewBackend:
         cpu_cores: int = 2,
         memory_mb: int = 1024,
         display_port: int | None = None,
+        sinkhole_port: int | None = None,
+        guest_runner: Any = None,
         public_id_factory: Callable[[], str] | None = None,
     ) -> None:
         path, _digest = validate_vm_base_image(base_image, base_sha256)
         self.base_image = path
         self.base_sha256 = base_sha256.lower() if isinstance(base_sha256, str) else None
         self.seed_iso = validate_seed_iso(seed_iso) if seed_iso is not None else None
+        if sinkhole_port is not None and (
+            isinstance(sinkhole_port, bool)
+            or not isinstance(sinkhole_port, int)
+            or not 1 <= sinkhole_port <= 65535
+        ):
+            raise VMReviewValidationError("sinkhole_port must be between 1 and 65535 or None")
+        self.sinkhole_port = sinkhole_port
+        self.guest_runner = guest_runner
         if isinstance(cpu_cores, bool) or not isinstance(cpu_cores, int) or not 1 <= cpu_cores <= 4:
             raise VMReviewValidationError("cpu_cores must be an integer between 1 and 4")
         if (
@@ -255,12 +277,14 @@ class VMReviewBackend:
         project_dir: str | os.PathLike[str],
         env_dir: str | os.PathLike[str],
         public_id: str | None = None,
+        seed_iso: Any = _SEED_UNSET,
     ) -> Any:
         # Revalidate immediately before VMSpec construction to avoid using a
         # swapped image between backend configuration and launch.
         validate_vm_base_image(self.base_image, self.base_sha256)
-        if self.seed_iso is not None:
-            validate_seed_iso(self.seed_iso)
+        selected_seed = self.seed_iso if seed_iso is _SEED_UNSET else seed_iso
+        if selected_seed is not None:
+            selected_seed = validate_seed_iso(selected_seed)
         _vm_runtime_cls, vm_spec_cls = _import_vm_types()
         selected_id = public_id if public_id is not None else self.new_public_id()
         if not isinstance(selected_id, str) or not PUBLIC_ID_RE.match(selected_id):
@@ -278,7 +302,8 @@ class VMReviewBackend:
                 memory_mb=self.memory_mb,
                 base_sha256=self.base_sha256,
                 display_port=self.display_port,
-                seed_iso=self.seed_iso,
+                seed_iso=selected_seed,
+                sinkhole_port=self.sinkhole_port,
             )
         except Exception as exc:  # noqa: BLE001 - normalize boundary errors
             raise VMReviewUnavailable(
@@ -334,6 +359,7 @@ def _normalize_guest_result(
     stdout_limit: int,
     stderr_limit: int,
     elapsed_ms: int,
+    network_mode: str = VM_NETWORK_MODE,
 ) -> RuntimeResult:
     if isinstance(raw, RuntimeResult):
         exit_code = raw.exit_code
@@ -389,7 +415,7 @@ def _normalize_guest_result(
         runtime_kind=VM_RUNTIME_KIND,
         timed_out_phase=timed_out_phase if isinstance(timed_out_phase, str) else None,
         isolation_kind=VM_ISOLATION_KIND,
-        network_mode=VM_NETWORK_MODE,
+        network_mode=network_mode,
     )
 
 
@@ -416,9 +442,12 @@ class VMReviewRuntime:
         seed_iso: str | os.PathLike[str] | None = None,
         cpu_cores: int = 2,
         memory_mb: int = 1024,
+        sinkhole_port: int | None = None,
         state_dir: str | os.PathLike[str] | None = None,
         vm_runtime: Any = None,
-        guest_runner: GuestRunner | Callable[..., Any] | None = None,
+        guest_runner: GuestRunner | Callable[..., Any] | str | None = None,
+        mkisofs_path: str = "/usr/bin/mkisofs",
+        boot_timeout: float = DEFAULT_GUEST_BOOT_TIMEOUT,
         qemu_path: str = "/usr/bin/qemu-system-x86_64",
         qemu_img_path: str = "/usr/bin/qemu-img",
         kvm_device: str = "/dev/kvm",
@@ -439,13 +468,48 @@ class VMReviewRuntime:
                 cpu_cores=cpu_cores,
                 memory_mb=memory_mb,
                 display_port=None,
+                sinkhole_port=sinkhole_port,
+                guest_runner=guest_runner,
                 public_id_factory=public_id_factory,
             )
         elif not isinstance(backend, VMReviewBackend):
             raise VMReviewValidationError("backend must be a VMReviewBackend")
+        if sinkhole_port is not None and backend.sinkhole_port != sinkhole_port:
+            raise VMReviewValidationError(
+                "sinkhole_port conflicts with the supplied VMReviewBackend"
+            )
         self.backend = backend
+        self.network_mode = (
+            VM_SINKHOLE_NETWORK_MODE
+            if backend.sinkhole_port is not None
+            else VM_NETWORK_MODE
+        )
         self.vm_runtime = vm_runtime
-        self.guest_runner = guest_runner
+        selected_runner = guest_runner if guest_runner is not None else backend.guest_runner
+        if isinstance(selected_runner, str):
+            if selected_runner != "cloud-init":
+                raise VMReviewValidationError(
+                    "guest_runner string mode must be 'cloud-init' or a callable/object"
+                )
+            if (
+                isinstance(boot_timeout, bool)
+                or not isinstance(boot_timeout, (int, float))
+                or not 0 < float(boot_timeout) <= 600
+            ):
+                raise VMReviewValidationError("boot_timeout must be between 0 and 600 seconds")
+            try:
+                selected_runner = CloudInitGuestRunner(
+                    mkisofs_path=mkisofs_path, boot_timeout=float(boot_timeout)
+                )
+            except GuestAgentError as exc:
+                raise VMReviewUnavailable(
+                    f"could not configure cloud-init guest agent: {exc}"
+                ) from exc
+        elif selected_runner is not None and not callable(getattr(selected_runner, "run", selected_runner)):
+            raise VMReviewValidationError(
+                "guest_runner must be None, 'cloud-init', a callable or an object with run()"
+            )
+        self.guest_runner = selected_runner
         self.state_dir = Path(state_dir) if state_dir is not None else None
         self.qemu_path = qemu_path
         self.qemu_img_path = qemu_img_path
@@ -584,10 +648,37 @@ class VMReviewRuntime:
                     "no VM was launched."
                 )
         public_id = self.backend.new_public_id()
-        spec = self.backend.build_spec(
-            project_dir=prepared.workspace,
-            env_dir=prepared.output,
-            public_id=public_id,
+        seed_override = None
+        prepare_seed = getattr(self.guest_runner, "prepare_seed_iso", None)
+        if callable(prepare_seed):
+            try:
+                seed_override = prepare_seed(prepared, job)
+            except VMReviewUnavailable:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise VMReviewUnavailable(
+                    f"VM guest seed preparation failed ({type(exc).__name__}: {exc}); "
+                    "no VM was launched."
+                ) from exc
+        spec_kwargs = {
+            "project_dir": prepared.workspace,
+            "env_dir": prepared.output,
+            "public_id": public_id,
+        }
+        if seed_override is not None:
+            spec_kwargs["seed_iso"] = seed_override
+        try:
+            spec = self.backend.build_spec(**spec_kwargs)
+        except VMReviewUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise VMReviewUnavailable(
+                f"Could not prepare VM analysis specification: {exc}; no VM was launched."
+            ) from exc
+        network_mode = (
+            VM_SINKHOLE_NETWORK_MODE
+            if getattr(spec, "sinkhole_port", None) is not None
+            else VM_NETWORK_MODE
         )
         launched = False
         started = time.monotonic()
@@ -615,16 +706,28 @@ class VMReviewRuntime:
                 stdout_limit=stdout_limit,
                 stderr_limit=stderr_limit,
                 elapsed_ms=elapsed_ms,
+                network_mode=network_mode,
             )
             pause = getattr(vm_runtime, "pause", None)
             if callable(pause):
                 try:
                     pause(public_id)
                 except Exception as exc:  # noqa: BLE001
-                    raise VMReviewUnavailable(
-                        f"VM pause after guest execution failed "
-                        f"({type(exc).__name__}: {exc})."
-                    ) from exc
+                    # The fixed guest agent powers the disposable guest off
+                    # after writing its result, so the VM may already be
+                    # stopped by the time we freeze it.
+                    status_fn = getattr(vm_runtime, "status", None)
+                    state = None
+                    if callable(status_fn):
+                        try:
+                            state = status_fn(public_id)
+                        except Exception:  # noqa: BLE001
+                            state = None
+                    if state not in ("stopped", None):
+                        raise VMReviewUnavailable(
+                            f"VM pause after guest execution failed "
+                            f"({type(exc).__name__}: {exc})."
+                        ) from exc
             return result
         finally:
             if launched:
@@ -656,6 +759,7 @@ __all__ = [
     "VM_ISOLATION_KIND",
     "VM_NETWORK_MODE",
     "VM_RUNTIME_KIND",
+    "VM_SINKHOLE_NETWORK_MODE",
     "ensure_vm_runtime_importable",
     "validate_seed_iso",
     "validate_vm_base_image",

@@ -31,6 +31,7 @@ USERNS_CLONE_SYSCTL = Path('/proc/sys/kernel/unprivileged_userns_clone')
 MAX_NAMESPACES_SYSCTL = Path('/proc/sys/user/max_user_namespaces')
 KVM_DEVICE = Path('/dev/kvm')
 NET_ENFORCE_TOOLS = ('unshare', 'nsenter', 'nft', 'pasta', 'ip')
+IDENTITY_MAPPING_TOOLS = ('newuidmap', 'newgidmap', 'setfacl')
 
 
 def _tool_path(name):
@@ -483,6 +484,35 @@ def run_preflight(
         checks.append(_check(
             'host_guard', True,
             'Host guard identity and cgroup integration is disabled.',
+            status='warn',
+        ))
+
+    if config.host_guard_identity_mapping:
+        identity_missing = []
+        for tool in IDENTITY_MAPPING_TOOLS:
+            path = _tool_path(tool)
+            if path is None:
+                identity_missing.append(tool)
+                checks.append(_check(
+                    f'host_guard_identity_{tool}', False,
+                    f'Required rootless identity mapping tool is missing or not executable: {tool}.',
+                ))
+            else:
+                checks.append(_check(
+                    f'host_guard_identity_{tool}', True,
+                    f'Rootless identity mapping tool {tool} found at {path}.',
+                ))
+        checks.append(_check(
+            'host_guard_identity_mapping', not identity_missing,
+            'Host guard identity mapping tools are available.'
+            if not identity_missing
+            else 'Host guard identity mapping is enabled but tools are missing: '
+                 + ', '.join(identity_missing) + '.',
+        ))
+    else:
+        checks.append(_check(
+            'host_guard_identity_mapping', True,
+            'Host guard subordinate identity mapping is disabled; containers use keep-id.',
             status='warn',
         ))
 

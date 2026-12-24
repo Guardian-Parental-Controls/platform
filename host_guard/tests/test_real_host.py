@@ -29,6 +29,9 @@ from guardian_host_guard import (
     IdentityCollisionError,
     SubordinateIdAllocator,
     parse_owner_ranges,
+    podman_gid_map_spec,
+    podman_uid_map_spec,
+    verify_process_identity,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -389,3 +392,157 @@ def test_real_cgroup_guard_delegated_direct():
             guard.cleanup(public_id)
         except Exception:
             pass
+
+
+def _podman_safe_env() -> dict[str, str]:
+    allowed = {
+        "HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR",
+        "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+        "DBUS_SESSION_BUS_ADDRESS", "SYSTEMD_USER_UNIT",
+    }
+    return {key: value for key, value in os.environ.items() if key in allowed}
+
+
+def _find_local_podman_probe_image() -> str | None:
+    podman = shutil.which("podman") or "/usr/bin/podman"
+    for candidate in (
+        "docker.io/library/python:3.11-slim",
+        "docker.io/library/python:3.12-slim",
+        "docker.io/library/alpine:3.20",
+    ):
+        try:
+            result = subprocess.run(
+                [podman, "image", "inspect", candidate, "--format", "{{.Id}}"],
+                capture_output=True, text=True, timeout=15, check=False,
+                env=_podman_safe_env(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and result.stdout.strip():
+            return candidate
+    return None
+
+
+def test_real_podman_subuid_mapping_process_host_identity(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("rootless Podman identity mapping test requires a non-root user")
+    podman = shutil.which("podman") or "/usr/bin/podman"
+    if not Path(podman).is_file() or not os.access(podman, os.X_OK):
+        pytest.skip("podman is unavailable")
+    for tool in ("newuidmap", "newgidmap"):
+        path = shutil.which(tool) or f"/usr/bin/{tool}"
+        if not Path(path).is_file() or not os.access(path, os.X_OK):
+            pytest.skip(f"{tool} is unavailable")
+    env = _podman_safe_env()
+    try:
+        info = subprocess.run(
+            [podman, "info", "--format", "{{.Host.Security.Rootless}}"],
+            capture_output=True, text=True, timeout=15, check=False, env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        pytest.skip(f"podman info probe failed: {exc}")
+    if info.returncode != 0 or info.stdout.strip().lower() != "true":
+        pytest.skip("Podman is not running rootless")
+    image = _find_local_podman_probe_image()
+    if image is None:
+        pytest.skip("no local probe image is available for real-host Podman mapping")
+
+    subuid = Path("/etc/subuid")
+    subgid = Path("/etc/subgid")
+    if not subuid.is_file() or not subgid.is_file():
+        pytest.skip("/etc/subuid or /etc/subgid is missing")
+    username = pwd.getpwuid(os.geteuid()).pw_name
+    try:
+        uid_ranges = parse_owner_ranges(subuid, username)
+        gid_ranges = parse_owner_ranges(subgid, username)
+    except IdentityCollisionError as exc:
+        pytest.skip(f"host subordinate ID files have collisions: {exc}")
+    if not uid_ranges or not gid_ranges:
+        pytest.skip(f"no subordinate UID/GID ranges configured for {username}")
+    range_size = min(
+        1024,
+        max(item.count for item in uid_ranges),
+        max(item.count for item in gid_ranges),
+    )
+    allocator = SubordinateIdAllocator(
+        tmp_path / "real-map-state",
+        host_user=username,
+        subuid_path=subuid,
+        subgid_path=subgid,
+        default_range_size=range_size,
+    )
+    public_id = f"ws_realmap_{uuid.uuid4().hex[:10]}"
+    identity = allocator.allocate(public_id)
+    container = f"guardian-hostguard-map-{uuid.uuid4().hex[:12]}"
+    try:
+        try:
+            created = subprocess.run(
+                [
+                    podman, "run", "--detach",
+                    "--name", container,
+                    "--pull=never",
+                    "--restart=no",
+                    "--network=none",
+                    "--read-only",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    "--uidmap", podman_uid_map_spec(identity),
+                    "--gidmap", podman_gid_map_spec(identity),
+                    "--user", "0:0",
+                    image, "sleep", "30",
+                ],
+                capture_output=True, text=True, timeout=60, check=False, env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            pytest.fail(f"real podman mapping launch failed to start: {exc}")
+        if created.returncode != 0:
+            detail = (created.stderr or created.stdout or "").strip()
+            if any(
+                token in detail.lower()
+                for token in (
+                    "permission denied", "operation not permitted",
+                    "newuidmap", "newgidmap", "cannot clone",
+                )
+            ):
+                pytest.skip(f"host rootless subordinate mapping unavailable: {detail[:300]}")
+            raise AssertionError(f"podman mapping launch failed: {detail[:500]}")
+        try:
+            inspected = subprocess.run(
+                [podman, "inspect", "--format", "{{.State.Pid}}", container],
+                capture_output=True, text=True, timeout=15, check=False, env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            pytest.fail(f"could not inspect mapped container: {exc}")
+        assert inspected.returncode == 0, inspected.stderr
+        raw_pid = inspected.stdout.strip()
+        assert raw_pid.isdigit(), raw_pid
+        pid = int(raw_pid)
+        assert pid > 1
+        observed = verify_process_identity(
+            pid, identity, host_uid=os.geteuid(), host_gid=os.getegid(),
+        )
+        assert observed.effective_uid == identity.subuid_start
+        assert observed.effective_gid == identity.subgid_start
+        assert observed.effective_uid != os.geteuid()
+        assert observed.effective_gid != os.getegid()
+        assert all(
+            identity.subuid_start <= uid < identity.subuid_end
+            for uid in observed.uids
+        )
+        assert all(
+            identity.subgid_start <= gid < identity.subgid_end
+            for gid in observed.gids
+        )
+        uid_map = Path(f"/proc/{pid}/uid_map").read_text(encoding="ascii")
+        gid_map = Path(f"/proc/{pid}/gid_map").read_text(encoding="ascii")
+        assert f"{identity.subuid_start}" in uid_map
+        assert f"{identity.subgid_start}" in gid_map
+    finally:
+        try:
+            subprocess.run(
+                [podman, "rm", "--force", container],
+                capture_output=True, text=True, timeout=30, check=False, env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        allocator.release(public_id)

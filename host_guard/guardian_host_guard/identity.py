@@ -22,6 +22,7 @@ from .errors import (
     HostGuardStateError,
     IdentityCollisionError,
     IdentityError,
+    IdentityMappingError,
     InsufficientSubordinateIdsError,
     ValidationError,
 )
@@ -697,6 +698,222 @@ def idmap_arguments(
     return uid_map_arguments(identity, container_uid=container_uid) + gid_map_arguments(
         identity, container_gid=container_gid
     )
+
+
+def _validate_host_id(value: object, *, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationError(f"{field} must be an integer.")
+    if not 0 <= value < MAX_ID:
+        raise ValidationError(f"{field} must be a non-negative 32-bit ID.")
+    return value
+
+
+def podman_uid_map_spec(identity: WorkspaceIdentity, *, container_uid: int = 0) -> str:
+    """Return a rootless-Podman UID map spec resolving the host subordinate ID.
+
+    Rootless Podman inserts an intermediate user namespace.  Prefixing the host
+    ID with ``@`` (supported by Podman 5+/6+) tells Podman to resolve that host
+    ID through the intermediate namespace before building the workspace
+    namespace, so the container ID maps to the allocated subordinate host UID.
+    """
+
+    if not isinstance(identity, WorkspaceIdentity):
+        raise ValidationError("identity must be a WorkspaceIdentity instance.")
+    container_uid = _validate_container_id(container_uid, field="container_uid")
+    return f"{container_uid}:@{identity.subuid_start}:{identity.subuid_count}"
+
+
+def podman_gid_map_spec(identity: WorkspaceIdentity, *, container_gid: int = 0) -> str:
+    """Return a rootless-Podman GID map spec for the workspace subordinate GID range."""
+
+    if not isinstance(identity, WorkspaceIdentity):
+        raise ValidationError("identity must be a WorkspaceIdentity instance.")
+    container_gid = _validate_container_id(container_gid, field="container_gid")
+    return f"{container_gid}:@{identity.subgid_start}:{identity.subgid_count}"
+
+
+def podman_uid_map_arguments(identity: WorkspaceIdentity, *, container_uid: int = 0) -> list[str]:
+    """Return Podman ``--uidmap`` arguments for the allocated subordinate UID range."""
+
+    return ["--uidmap", podman_uid_map_spec(identity, container_uid=container_uid)]
+
+
+def podman_gid_map_arguments(identity: WorkspaceIdentity, *, container_gid: int = 0) -> list[str]:
+    """Return Podman ``--gidmap`` arguments for the allocated subordinate GID range."""
+
+    return ["--gidmap", podman_gid_map_spec(identity, container_gid=container_gid)]
+
+
+def podman_idmap_arguments(
+    identity: WorkspaceIdentity,
+    *,
+    container_uid: int = 0,
+    container_gid: int = 0,
+) -> list[str]:
+    """Return the combined rootless-Podman ``--uidmap``/``--gidmap`` fragment."""
+
+    return podman_uid_map_arguments(
+        identity, container_uid=container_uid
+    ) + podman_gid_map_arguments(identity, container_gid=container_gid)
+
+
+def mapping_layout(
+    identity: WorkspaceIdentity,
+    *,
+    host_uid: int | None = None,
+    host_gid: int | None = None,
+) -> dict[str, object]:
+    """Describe the container-to-host mapping for one workspace identity."""
+
+    if not isinstance(identity, WorkspaceIdentity):
+        raise ValidationError("identity must be a WorkspaceIdentity instance.")
+    supervisor_uid = _validate_host_id(
+        os.geteuid() if host_uid is None else host_uid, field="host_uid"
+    )
+    supervisor_gid = _validate_host_id(
+        os.getegid() if host_gid is None else host_gid, field="host_gid"
+    )
+    return {
+        "public_id": identity.public_id,
+        "container_uid": 0,
+        "container_gid": 0,
+        "workspace_uid_start": identity.subuid_start,
+        "workspace_uid_count": identity.subuid_count,
+        "workspace_gid_start": identity.subgid_start,
+        "workspace_gid_count": identity.subgid_count,
+        "expected_process_host_uid": identity.subuid_start,
+        "expected_process_host_gid": identity.subgid_start,
+        "supervisor_uid": supervisor_uid,
+        "supervisor_gid": supervisor_gid,
+        "podman_uidmap": podman_uid_map_spec(identity),
+        "podman_gidmap": podman_gid_map_spec(identity),
+        "podman_arguments": podman_idmap_arguments(identity),
+        "idmapped_mounts": False,
+    }
+
+
+@dataclass(frozen=True)
+class ProcessHostIdentity:
+    """Host-visible UID/GID credentials read from /proc/<pid>/status."""
+
+    pid: int
+    real_uid: int
+    effective_uid: int
+    saved_uid: int
+    fs_uid: int
+    real_gid: int
+    effective_gid: int
+    saved_gid: int
+    fs_gid: int
+
+    @property
+    def uids(self) -> tuple[int, int, int, int]:
+        return (self.real_uid, self.effective_uid, self.saved_uid, self.fs_uid)
+
+    @property
+    def gids(self) -> tuple[int, int, int, int]:
+        return (self.real_gid, self.effective_gid, self.saved_gid, self.fs_gid)
+
+
+def _parse_proc_status_ids(text: str, pid: int) -> ProcessHostIdentity:
+    uid_values: list[int] | None = None
+    gid_values: list[int] | None = None
+    for line in text.splitlines():
+        if line.startswith("Uid:"):
+            parts = line.split(":", 1)[1].split()
+            if len(parts) != 4 or not all(_DECIMAL_RE.fullmatch(part) for part in parts):
+                raise IdentityMappingError(f"Malformed Uid line for process {pid}.")
+            uid_values = [int(part, 10) for part in parts]
+        elif line.startswith("Gid:"):
+            parts = line.split(":", 1)[1].split()
+            if len(parts) != 4 or not all(_DECIMAL_RE.fullmatch(part) for part in parts):
+                raise IdentityMappingError(f"Malformed Gid line for process {pid}.")
+            gid_values = [int(part, 10) for part in parts]
+    if uid_values is None or gid_values is None:
+        raise IdentityMappingError(f"Process {pid} status did not report UID/GID credentials.")
+    return ProcessHostIdentity(
+        pid=pid,
+        real_uid=uid_values[0],
+        effective_uid=uid_values[1],
+        saved_uid=uid_values[2],
+        fs_uid=uid_values[3],
+        real_gid=gid_values[0],
+        effective_gid=gid_values[1],
+        saved_gid=gid_values[2],
+        fs_gid=gid_values[3],
+    )
+
+
+def process_host_identity(pid: int, *, proc_root: Path | str = Path("/proc")) -> ProcessHostIdentity:
+    """Read a process's host-visible UID/GID credentials from procfs."""
+
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        raise ValidationError("Process PID must be an integer greater than 1.")
+    path = Path(proc_root) / str(pid) / "status"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise IdentityMappingError(
+            f"Could not read host identity for process {pid}: {exc}"
+        ) from exc
+    return _parse_proc_status_ids(text, pid)
+
+
+def verify_process_identity(
+    pid: int,
+    identity: WorkspaceIdentity,
+    *,
+    host_uid: int | None = None,
+    host_gid: int | None = None,
+    proc_root: Path | str = Path("/proc"),
+) -> ProcessHostIdentity:
+    """Verify a process runs with the workspace's allocated subordinate host IDs.
+
+    Every real/effective/saved/fs UID and GID must fall inside the allocated
+    workspace ranges and the effective IDs must differ from the supervisor's
+    host IDs.  Any mismatch raises ``IdentityMappingError`` (fail closed).
+    """
+
+    if not isinstance(identity, WorkspaceIdentity):
+        raise ValidationError("identity must be a WorkspaceIdentity instance.")
+    if identity.state != "active":
+        raise IdentityMappingError(
+            f"Workspace identity {identity.public_id!r} is not active."
+        )
+    supervisor_uid = _validate_host_id(
+        os.geteuid() if host_uid is None else host_uid, field="host_uid"
+    )
+    supervisor_gid = _validate_host_id(
+        os.getegid() if host_gid is None else host_gid, field="host_gid"
+    )
+    if identity.subuid_start <= supervisor_uid < identity.subuid_end:
+        raise IdentityMappingError(
+            "Allocated subordinate UID range overlaps the supervisor UID."
+        )
+    if identity.subgid_start <= supervisor_gid < identity.subgid_end:
+        raise IdentityMappingError(
+            "Allocated subordinate GID range overlaps the supervisor GID."
+        )
+    observed = process_host_identity(pid, proc_root=proc_root)
+    if not all(
+        identity.subuid_start <= uid < identity.subuid_end for uid in observed.uids
+    ):
+        raise IdentityMappingError(
+            f"Process {pid} host UIDs {observed.uids} are outside the allocated "
+            f"workspace UID range [{identity.subuid_start}, {identity.subuid_end})."
+        )
+    if not all(
+        identity.subgid_start <= gid < identity.subgid_end for gid in observed.gids
+    ):
+        raise IdentityMappingError(
+            f"Process {pid} host GIDs {observed.gids} are outside the allocated "
+            f"workspace GID range [{identity.subgid_start}, {identity.subgid_end})."
+        )
+    if observed.effective_uid == supervisor_uid or observed.effective_gid == supervisor_gid:
+        raise IdentityMappingError(
+            f"Process {pid} still uses the supervisor host identity."
+        )
+    return observed
 
 
 def backing_storage_dir(identity: WorkspaceIdentity, root: Path | str) -> Path:

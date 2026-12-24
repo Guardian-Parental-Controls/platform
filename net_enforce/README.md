@@ -29,8 +29,9 @@ Guardian supervisor; it does not modify the supervisor itself.
 - A private `state_dir` owned by the service user, mode `0700`.
 - Subordinate UID/GID ranges for the service user in `/etc/subuid` and
   `/etc/subgid` (plus `newuidmap`/`newgidmap`), because the namespace holder
-  maps them with `unshare --map-auto`. Rootless Podman `--userns=keep-id` and
-  ID-mapped storage layers also require these subordinate mappings.
+  maps them with `unshare --map-auto`. Rootless Podman `--userns=keep-id`,
+  explicit subordinate-identity mappings and ID-mapped storage layers also
+  require these subordinate mappings.
 - Host `/etc/resolv.conf` should contain a usable nameserver if gateway DNS
   forwarding is needed (the first IPv4 nameserver is passed to pasta as
   `--dns-host`).
@@ -330,6 +331,16 @@ nsenter --target <holder_pid> --user --net --preserve-credentials \
 - Environment is allow-listed/sanitized; the supervisor token is never passed,
   no shell is used, and any wrapper or Podman failure fails closed with no
   fallback to host networking.
+- When the supervisor enables `guardian_host_guard` identity mapping, the
+  wrapped Podman args retain explicit rootless `--uidmap 0:@<subuid>:<count>`
+  / `--gidmap 0:@<subgid>:<count>` and `--user 0:0`, so the container init
+  process has the workspace subordinate host UID/GID inside the same enforced
+  user+net namespace. The runtime stores a private `0600` wrapper-state file
+  per wrapped container and uses the same `nsenter`/`unshare` wrapper for
+  stop/pause/remove because host-side Podman cannot signal a subordinate-UID
+  process directly. Real-host verification confirmed host UID/GID `524288`,
+  same holder netns (not host netns), writable project/env ACL mounts, and
+  successful stop/remove/workspace deletion.
 
 Real-host verification through the supervisor runtime confirmed: the container
 process shares the holder netns (not the host netns), allowed `10.0.2.2:<port>`
