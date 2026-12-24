@@ -8,9 +8,15 @@ from src.models.core import db
 from src.models.user import ManagedUser
 from src.models.workspace import (
     Workspace,
+    WorkspaceBackupAction,
+    WorkspaceDisplaySession,
     WorkspaceNetworkGrant,
+    WorkspacePolicyLayer,
     WorkspacePolicyVersion,
+    WorkspaceSecurityLab,
+    WorkspaceSnapshot,
 )
+from src.workspaces import backups, display, layers, security_lab
 from src.workspaces.audit import append_platform_event, summarize_workspace
 from src.workspaces.catalog import DEFAULT_PROFILE_KEY, get_profile
 from src.workspaces.errors import (
@@ -26,10 +32,13 @@ from src.workspaces.policy import (
     PRESENTATION_MODES,
     default_policy,
     describe_effects,
+    extract_policy_patch,
     immutable_boundary,
     merge_policy_patch,
     normalize_policy,
     preview_policy,
+    prune_policy_patch,
+    resolve_policy,
 )
 from src.workspaces.security import (
     KEY_ID_PATTERN,
@@ -77,7 +86,7 @@ def _text(value, field, *, max_length, required=True):
     return value or None
 
 
-def _serialize_policy_version(version, *, include_settings=True):
+def _serialize_policy_version(version, *, include_settings=True, workspace=None):
     if version is None:
         settings = default_policy()
         payload = {
@@ -90,6 +99,8 @@ def _serialize_policy_version(version, *, include_settings=True):
         }
     else:
         settings = version.settings_json if isinstance(version.settings_json, dict) else default_policy()
+        if workspace is not None:
+            settings = layers.effective_settings_for(workspace, version=version)
         payload = {
             'version': version.version,
             'note': version.note,
@@ -116,9 +127,7 @@ def current_policy_settings(workspace):
     version = current_policy_version(workspace)
     if version is None:
         return default_policy()
-    if not isinstance(version.settings_json, dict):
-        return default_policy()
-    return version.settings_json
+    return layers.effective_settings_for(workspace, version=version)
 
 
 def list_policy_versions(workspace):
@@ -127,7 +136,7 @@ def list_policy_versions(workspace):
         .order_by(WorkspacePolicyVersion.version.desc())
         .all()
     )
-    return [_serialize_policy_version(row) for row in rows]
+    return [_serialize_policy_version(row, workspace=workspace) for row in rows]
 
 
 def serialize_workspace(workspace, *, include_current_policy=True):
@@ -172,7 +181,9 @@ def serialize_workspace(workspace, *, include_current_policy=True):
         'deleted_at': isoformat_z(workspace.deleted_at) if workspace.deleted_at else None,
     }
     if include_current_policy:
-        payload['policy'] = _serialize_policy_version(current)
+        payload['policy'] = _serialize_policy_version(current, workspace=workspace)
+    if workspace.profile_key == security_lab.SECURITY_LAB_PROFILE:
+        payload['security_lab'] = security_lab.serialize_lab(workspace)
     return payload
 
 
@@ -187,7 +198,7 @@ def _new_public_id():
 def create_workspace(payload, *, actor='parent'):
     if not isinstance(payload, dict):
         raise WorkspaceValidationError('Workspace request must be an object.', code='invalid_workspace')
-    allowed = {'managed_user_id', 'name', 'profile_key', 'policy', 'note'}
+    allowed = {'managed_user_id', 'name', 'profile_key', 'policy', 'note', 'security_lab_confirmation'}
     extra = set(payload) - allowed
     if extra:
         raise WorkspaceValidationError(
@@ -204,7 +215,24 @@ def create_workspace(payload, *, actor='parent'):
     profile_key = _text(payload.get('profile_key') or DEFAULT_PROFILE_KEY, 'profile_key', max_length=32)
     profile = get_profile(profile_key)
     note = _text(payload.get('note'), 'note', max_length=240, required=False)
-    policy = normalize_policy(payload.get('policy') or {})
+    confirmation = payload.get('security_lab_confirmation')
+    if confirmation is not None and not isinstance(confirmation, bool):
+        raise WorkspaceValidationError(
+            'security_lab_confirmation must be true or false.',
+            code='invalid_workspace',
+        )
+    if profile['key'] == security_lab.SECURITY_LAB_PROFILE:
+        if confirmation is not True:
+            raise WorkspaceValidationError(
+                'Confirm the separate isolated security-lab profile with synthetic targets and no real internet.',
+                code='security_lab_confirmation_required',
+            )
+    elif confirmation:
+        raise WorkspaceValidationError(
+            'security_lab_confirmation is only valid for the security-lab profile.',
+            code='invalid_workspace',
+        )
+    overrides = extract_policy_patch(payload.get('policy') or {})
     token = generate_supervisor_token()
     now = utc_now()
     workspace = Workspace(
@@ -226,11 +254,13 @@ def create_workspace(payload, *, actor='parent'):
     )
     db.session.add(workspace)
     db.session.flush()
+    effective = layers.effective_settings_for(workspace, overrides=overrides)
     policy_version = WorkspacePolicyVersion(
         workspace_id=workspace.id,
         workspace=workspace,
         version=1,
-        settings_json=policy,
+        settings_json=effective,
+        overrides_json=overrides,
         note=note or 'Initial workspace policy.',
         source='initial',
         created_by=actor,
@@ -254,7 +284,8 @@ def create_workspace(payload, *, actor='parent'):
             'profile_key': workspace.profile_key,
             'profile_version': workspace.profile_version,
             'managed_user_id': workspace.managed_user_id,
-            'presentation_mode': policy.get('presentation_mode'),
+            'presentation_mode': effective.get('presentation_mode'),
+            'workspace_overrides': sorted(overrides.keys()),
             'boundary': immutable_boundary(),
             'note': note,
         },
@@ -272,6 +303,8 @@ def create_workspace(payload, *, actor='parent'):
         data={'version': 1, 'source': 'initial', 'note': note or 'Initial workspace policy.'},
         occurred_at=now,
     )
+    if workspace.profile_key == security_lab.SECURITY_LAB_PROFILE:
+        security_lab.create_lab_record(workspace, actor=actor, note=note)
     db.session.flush()
     return {
         'workspace': serialize_workspace(workspace),
@@ -356,7 +389,15 @@ def workspace_detail(workspace):
     ]
     payload['presentation_modes'] = list(PRESENTATION_MODES)
     payload['external_action_labels'] = dict(ACTION_LABELS)
-    payload['summary'] = summarize_workspace(workspace, presentation_mode=current_policy_settings(workspace).get('presentation_mode'))
+    payload['policy_layers'] = layers.policy_layers_for_workspace(workspace)
+    payload['security_lab'] = security_lab.lab_view(workspace)
+    settings = current_policy_settings(workspace)
+    payload['backups'] = {
+        'schedule': settings.get('backups') if isinstance(settings, dict) else None,
+        'snapshots': backups.list_snapshots(workspace),
+        'actions': backups.list_actions(workspace),
+    }
+    payload['summary'] = summarize_workspace(workspace, presentation_mode=settings.get('presentation_mode'))
     return payload
 
 
@@ -386,16 +427,22 @@ def apply_workspace_policy(workspace, proposed, *, note=None, actor='parent', ex
     if not preview['changed']:
         return {
             'changed': False,
-            'policy': _serialize_policy_version(current_version),
+            'policy': _serialize_policy_version(current_version, workspace=workspace),
             'preview': preview,
         }
     next_version = (current_version.version if current_version else 0) + 1
     now = utc_now()
+    old_overrides = layers.version_overrides(current_version) if current_version else {}
+    new_overrides = layers.apply_changes_to_overrides(
+        workspace, old_overrides, preview['changes'], preview['settings'],
+    )
+    effective = layers.effective_settings_for(workspace, overrides=new_overrides)
     version = WorkspacePolicyVersion(
         workspace_id=workspace.id,
         workspace=workspace,
         version=next_version,
-        settings_json=preview['settings'],
+        settings_json=effective,
+        overrides_json=new_overrides,
         note=note_text,
         source='parent',
         created_by=actor,
@@ -426,7 +473,7 @@ def apply_workspace_policy(workspace, proposed, *, note=None, actor='parent', ex
     db.session.flush()
     return {
         'changed': True,
-        'policy': _serialize_policy_version(version),
+        'policy': _serialize_policy_version(version, workspace=workspace),
         'preview': preview,
     }
 
@@ -441,9 +488,13 @@ def rollback_workspace_policy(workspace, target_version, *, note=None, actor='pa
         raise WorkspaceNotFound('Policy version not found.')
     current = current_policy_version(workspace)
     if current is not None and current.version == target_version:
-        return {'changed': False, 'policy': _serialize_policy_version(current)}
+        return {
+            'changed': False,
+            'policy': _serialize_policy_version(current, workspace=workspace),
+        }
     note_text = _text(note, 'note', max_length=240, required=False)
-    settings = normalize_policy(target.settings_json)
+    target_overrides = layers.version_overrides(target)
+    settings = layers.effective_settings_for(workspace, overrides=target_overrides)
     next_version = (current.version if current else 0) + 1
     now = utc_now()
     version = WorkspacePolicyVersion(
@@ -451,6 +502,7 @@ def rollback_workspace_policy(workspace, target_version, *, note=None, actor='pa
         workspace=workspace,
         version=next_version,
         settings_json=settings,
+        overrides_json=target_overrides,
         note=note_text or f'Rolled back to policy version {target_version}.',
         source='rollback',
         rolled_back_from_version=target_version,
@@ -479,7 +531,7 @@ def rollback_workspace_policy(workspace, target_version, *, note=None, actor='pa
         occurred_at=now,
     )
     db.session.flush()
-    return {'changed': True, 'policy': _serialize_policy_version(version)}
+    return {'changed': True, 'policy': _serialize_policy_version(version, workspace=workspace)}
 
 
 def _revoke_grants_for_cleanup(workspace, *, reason):
@@ -652,6 +704,8 @@ def supervisor_bootstrap(workspace):
             'revision_ack': workspace.supervisor_revision_ack,
         },
         'network_grants': grants,
+        'backup_actions': backups.pending_actions_payload(workspace),
+        'backup_schedule': settings.get('backups') if isinstance(settings, dict) else None,
     }
 
 

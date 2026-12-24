@@ -27,6 +27,7 @@ from src.workspaces.review import (
     serialize_review,
 )
 from src.workspaces import service
+from src.workspaces import backups, display
 
 api_workspace_supervisor_bp = Blueprint('api_workspace_supervisor', __name__)
 
@@ -196,3 +197,36 @@ def supervisor_grants(workspace):
         if grant.get('status') == 'active' and not grant.get('expired')
     ]
     return jsonify({'success': True, 'grants': grants})
+
+
+@api_workspace_supervisor_bp.route('/api/workspaces/supervisor/<workspace_ref>/snapshots', methods=['POST'])
+@supervisor_api
+def submit_snapshot(workspace):
+    payload = _body()
+    result = backups.record_snapshot(workspace, payload, actor='supervisor')
+    db.session.commit()
+    return jsonify({'success': True, **result}), 200 if result.get('duplicate') else 201
+
+
+@api_workspace_supervisor_bp.route(
+    '/api/workspaces/supervisor/<workspace_ref>/backup-actions/<request_id>/complete',
+    methods=['POST'],
+)
+@supervisor_api
+def complete_backup_action(workspace, request_id):
+    payload = _body()
+    result = backups.complete_action(workspace, request_id, payload, actor='supervisor')
+    db.session.commit()
+    return jsonify({'success': True, 'action': result})
+
+
+@api_workspace_supervisor_bp.route(
+    '/api/workspaces/supervisor/<workspace_ref>/display-sessions/activate',
+    methods=['POST'],
+)
+@supervisor_api
+def activate_display_session(workspace):
+    payload = _body()
+    result = display.activate_display_session(workspace, payload, actor='supervisor')
+    db.session.commit()
+    return jsonify({'success': True, 'session': result})

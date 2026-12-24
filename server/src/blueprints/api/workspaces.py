@@ -6,18 +6,30 @@ from functools import wraps
 
 from flask import Blueprint, current_app, jsonify, request, session
 
-from src.common.helpers import parent_has_access_to_child, resolve_session_parent_id
+from src.common.helpers import (
+    get_parent_household_ids,
+    parent_has_access_to_child,
+    resolve_session_parent_id,
+)
 from src.models import db
-from src.models.workspace import WorkspaceAuditBatch
+from src.models.user import ManagedUser
+from src.models.workspace import WorkspaceAuditBatch, WorkspacePolicyLayer
 from src.workspaces.audit import list_audit_events, serialize_batch, summarize_workspace
 from src.workspaces.catalog import DEFAULT_PROFILE_KEY, list_profiles
 from src.workspaces.errors import (
     WorkspaceError,
     WorkspaceForbidden,
+    WorkspaceNotFound,
     WorkspaceValidationError,
 )
 from src.workspaces.packages import list_inventory, list_package_decisions
-from src.workspaces.policy import BOUNDARY_INVARIANTS, immutable_boundary
+from src.workspaces.policy import (
+    BOUNDARY_INVARIANTS,
+    default_policy,
+    describe_effects,
+    immutable_boundary,
+)
+from src.workspaces import backups, display, layers, security_lab
 from src.workspaces.review import (
     add_review_annotation,
     get_review,
@@ -436,3 +448,221 @@ def summary(workspace_ref):
     else:
         result = summarize_workspace(workspace, presentation_mode=mode, days=days)
     return jsonify({'success': True, 'summary': result, 'workspace_id': workspace.public_id})
+
+
+# ---------------------------------------------------------------------------
+# Policy layers, backups, security lab and display sessions
+# ---------------------------------------------------------------------------
+
+def _json_int(value, field):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _require_household_manage(household_id, parent_id):
+    if not parent_id:
+        return
+    if household_id not in {int(item) for item in get_parent_household_ids(parent_id)}:
+        raise WorkspaceForbidden('You do not have permission to manage policy for this household.')
+
+
+def _require_child_in_household_manage(child_id, household_id, parent_id):
+    child = db.session.get(ManagedUser, child_id)
+    if child is None or child.household_id != household_id:
+        raise WorkspaceNotFound('Child profile not found in this household.')
+    if parent_id and not parent_has_access_to_child(parent_id, child_id, 'can_manage_policies'):
+        raise WorkspaceForbidden('You do not have permission to manage policy for this child.')
+
+
+def _layer_body(payload):
+    extra = set(payload) - {'household_id', 'scope', 'target_id', 'settings', 'note', 'expected_version'}
+    if extra:
+        raise WorkspaceValidationError(
+            f'Policy layer request contains unsupported fields: {", ".join(sorted(extra))}.',
+            code='invalid_request',
+        )
+    household_id = _json_int(payload.get('household_id'), 'household_id')
+    if household_id is None:
+        raise WorkspaceValidationError('household_id is required and must be a whole number.', code='invalid_policy_layer')
+    scope = payload.get('scope')
+    if scope not in {'household', 'child'}:
+        raise WorkspaceValidationError('scope must be household or child.', code='invalid_policy_layer')
+    target_id = _json_int(payload.get('target_id', household_id if scope == 'household' else None), 'target_id')
+    if target_id is None:
+        raise WorkspaceValidationError('target_id is required and must be a whole number.', code='invalid_policy_layer')
+    if scope == 'household' and target_id != household_id:
+        raise WorkspaceValidationError('For household scope target_id must equal household_id.', code='invalid_policy_layer')
+    settings = payload.get('settings')
+    if not isinstance(settings, dict):
+        raise WorkspaceValidationError('settings must be an object.', code='invalid_policy_layer')
+    return household_id, scope, target_id, settings, payload.get('note'), payload.get('expected_version')
+
+
+@api_workspaces_bp.route('/api/workspaces/policy-layers', methods=['GET'])
+@parent_api
+def list_policy_layers():
+    parent_id = resolve_session_parent_id()
+    household_id = request.args.get('household_id')
+    child_id = request.args.get('child_id') or request.args.get('managed_user_id')
+    if household_id is not None and str(household_id).strip():
+        if not str(household_id).strip().isdigit():
+            return _api_error('household_id must be a whole number.', 'invalid_request', 400)
+        household_id = int(str(household_id).strip())
+    else:
+        household_id = None
+    if child_id is not None and str(child_id).strip():
+        if not str(child_id).strip().isdigit():
+            return _api_error('child_id must be a whole number.', 'invalid_request', 400)
+        child_id = int(str(child_id).strip())
+    else:
+        child_id = None
+    if household_id is None:
+        if parent_id:
+            from src.common.helpers import get_accessible_child_ids
+            child_ids = sorted(get_accessible_child_ids(parent_id))
+            accessible = ManagedUser.query.filter(ManagedUser.id.in_(child_ids)).all() if child_ids else []
+            households = sorted({child.household_id for child in accessible if child.household_id is not None})
+            if len(households) != 1:
+                raise WorkspaceValidationError('household_id is required.', code='invalid_request')
+            household_id = households[0]
+        else:
+            raise WorkspaceValidationError('household_id is required.', code='invalid_request')
+    _require_household_manage(household_id, parent_id)
+    if child_id is not None:
+        _require_child_in_household_manage(child_id, household_id, parent_id)
+    return jsonify({'success': True, 'layers': layers.list_layers(household_id, child_id=child_id)})
+
+
+@api_workspaces_bp.route('/api/workspaces/policy-layers/preview', methods=['POST'])
+@parent_api
+def preview_policy_layer():
+    parent_id = resolve_session_parent_id()
+    household_id, scope, target_id, settings, _note, _version = _layer_body(_body())
+    _require_household_manage(household_id, parent_id)
+    if scope == 'child':
+        _require_child_in_household_manage(target_id, household_id, parent_id)
+    existing = layers.find_layer(household_id, scope, target_id)
+    current_settings = layers.serialize_layer(existing, scope=scope, target_id=target_id)['settings'] if existing else {}
+    from src.workspaces.policy import extract_policy_patch, merge_policy_patch, preview_policy
+    patch = extract_policy_patch(settings)
+    merged = merge_policy_patch(current_settings, patch)
+    preview = preview_policy(default_policy(), merged)
+    preview['effects'] = describe_effects(preview)
+    preview['existing'] = layers.serialize_layer(existing, scope=scope, target_id=target_id) if existing else None
+    return jsonify({'success': True, 'preview': preview})
+
+
+@api_workspaces_bp.route('/api/workspaces/policy-layers', methods=['PUT', 'POST'])
+@parent_api
+def save_policy_layer():
+    parent_id = resolve_session_parent_id()
+    household_id, scope, target_id, settings, note, expected_version = _layer_body(_body())
+    _require_household_manage(household_id, parent_id)
+    if scope == 'child':
+        _require_child_in_household_manage(target_id, household_id, parent_id)
+    result = layers.apply_layer(
+        household_id,
+        scope,
+        target_id,
+        settings,
+        note=note,
+        actor='parent',
+        expected_version=expected_version,
+    )
+    db.session.commit()
+    return jsonify({'success': True, 'changed': result['changed'], 'layer': result['layer']})
+
+
+@api_workspaces_bp.route('/api/workspaces/policy-layers/<int:layer_id>', methods=['DELETE'])
+@parent_api
+def delete_policy_layer(layer_id):
+    parent_id = resolve_session_parent_id()
+    row = db.session.get(WorkspacePolicyLayer, layer_id)
+    if row is None:
+        raise WorkspaceNotFound('Policy layer not found.')
+    _require_household_manage(row.household_id, parent_id)
+    if row.scope == 'child':
+        _require_child_in_household_manage(row.target_id, row.household_id, parent_id)
+    deleted = layers.delete_layer_by_id(layer_id, actor='parent')
+    db.session.commit()
+    return jsonify({'success': True, 'deleted': deleted})
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/backups', methods=['GET'])
+@parent_api
+def workspace_backups(workspace_ref):
+    workspace = _load(workspace_ref)
+    settings = service.current_policy_settings(workspace)
+    return jsonify({
+        'success': True,
+        'snapshots': backups.list_snapshots(workspace),
+        'actions': backups.list_actions(workspace),
+        'pending_actions': backups.pending_actions_payload(workspace),
+        'schedule': settings.get('backups'),
+        'note': 'Snapshots contain project files only. They do not capture installed tools or the workspace image; encrypted off-device copies are not implemented.',
+    })
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/backups/actions', methods=['POST'])
+@parent_api
+def request_backup_action(workspace_ref):
+    workspace = _load(workspace_ref, manage=True)
+    action = backups.request_action(workspace, _body(), actor='parent')
+    db.session.commit()
+    return jsonify({'success': True, 'action': action}), 201
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/security-lab', methods=['GET'])
+@parent_api
+def get_security_lab(workspace_ref):
+    workspace = _load(workspace_ref)
+    return jsonify({
+        'success': True,
+        'lab': security_lab.lab_view(workspace),
+        'targets': security_lab.lab_targets(),
+    })
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/security-lab/provision', methods=['POST'])
+@parent_api
+def provision_security_lab(workspace_ref):
+    workspace = _load(workspace_ref, manage=True)
+    result = security_lab.provision_lab(workspace, _body(), actor='parent')
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'lab': result['lab'],
+        'created': result['created'],
+        'targets': result['targets'],
+    }), 201 if result['created'] else 200
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/display-sessions', methods=['GET'])
+@parent_api
+def list_workspace_display_sessions(workspace_ref):
+    workspace = _load(workspace_ref)
+    return jsonify({'success': True, 'sessions': display.list_display_sessions(workspace)})
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/display-sessions', methods=['POST'])
+@parent_api
+def create_workspace_display_session(workspace_ref):
+    workspace = _load(workspace_ref, manage=True)
+    payload = _body()
+    extra = set(payload) - {'ttl_minutes'}
+    if extra:
+        return _api_error(f'Unsupported fields: {", ".join(sorted(extra))}.', 'invalid_request', 400)
+    ttl_minutes = payload.get('ttl_minutes', 15)
+    result = display.create_display_session(workspace, actor='parent', ttl_minutes=ttl_minutes)
+    db.session.commit()
+    return jsonify({'success': True, **result}), 201
+
+
+@api_workspaces_bp.route('/api/workspaces/<workspace_ref>/display-sessions/<session_id>/revoke', methods=['POST'])
+@parent_api
+def revoke_workspace_display_session(workspace_ref, session_id):
+    workspace = _load(workspace_ref, manage=True)
+    session = display.revoke_display_session(workspace, session_id, actor='parent')
+    db.session.commit()
+    return jsonify({'success': True, 'session': session})

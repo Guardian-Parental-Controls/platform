@@ -579,6 +579,43 @@ workspace container (containers still use `--network=none`; gateway policy and
 audit sync are tested over live loopback sockets), KVM/VM profiles, a real
 desktop guest image, real malware scanners/advisory feeds, and Windows.
 
+## Child and parent experience increment
+
+The following experience features are implemented on the same branch:
+
+- **Household and child policy layers:** persisted partial layers inherited in
+  the order household → child → workspace overrides → project, with preview,
+  optimistic version checks, effective-policy resolution, deletion to inherit,
+  and parent API/UI editors. Workspace policy versions keep their effective
+  snapshot and explicit overrides; rollback restores the target override layer.
+- **Scheduled and on-demand backups UX:** policy gains `backups`
+  (`enabled`, `interval_minutes` 15–1440, `keep` 1–10). The supervisor creates
+  scheduled project snapshots, reports snapshot metadata to the signed audit
+  record, and processes parent-requested `backup`/`restore` actions from the
+  supervisor bootstrap with cached completion retries. The parent detail page
+  lists snapshots, actions, schedule and can create backups or restore a
+  selected snapshot. Snapshots are local project-file archives only; the
+  environment image is recreated and there is no off-device encrypted copy.
+- **Security lab provisioning:** the `security-lab` profile has an explicit
+  confirmation flow and creates a lab record with synthetic,
+  non-routable practice targets and an audit event. The supervisor still
+  deliberately rejects this VM-only profile until an isolated KVM/VM runtime
+  exists; the control-plane UI states this limitation.
+- **Display session and viewer transport:** parent API/UI issues one-time
+  `gws_dsp_` tokens; the supervisor API activates them once; the local viewer
+  exchanges a token for a loopback WebSocket-to-RFB(VNC) bridge to a configured
+  local display port, with a canvas RFB 3.8 client in the child page. This is
+  real RFB/WebSocket framing but requires an operator-provided local VNC/RFB
+  server and desktop image; it is loopback-only, no TLS, Security None only,
+  and has no clipboard/file transfer.
+- **Token rotation, policy and presentation controls UI:** the detail page now
+  exposes one-time supervisor token rotation, household/child layer editors,
+  backup controls and policy backup settings, presentation mode/age/content/
+  action/quota controls, and display session controls.
+- **API tests:** `tests/test_workspaces_experience.py` adds 77 tests covering
+  layers, backups, lab provisioning, display tokens, and authorization/tenant
+  isolation.
+
 ## Next steps toward real workspaces
 
 The local components now cover lifecycle reconciliation, audit, signed

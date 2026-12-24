@@ -76,4 +76,9 @@ from src.models.workspace import (
     WorkspaceReviewAnnotation,
     WorkspaceAuditBatch,
     WorkspaceAuditEvent,
+    WorkspacePolicyLayer,
+    WorkspaceSnapshot,
+    WorkspaceBackupAction,
+    WorkspaceDisplaySession,
+    WorkspaceSecurityLab,
 )

@@ -72,6 +72,13 @@
 .ws-resolve-box {
     border-color: var(--bs-warning-border-subtle) !important;
 }
+#wd-token-panel,
+#wd-display-token-panel {
+    scroll-margin-top: 1rem;
+}
+#wd-layers-body form {
+    background: var(--bs-body-bg);
+}
 @media (max-width: 575.98px) {
     .ws-token-row .btn {
         width: 100%;

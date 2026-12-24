@@ -89,6 +89,9 @@
             malicious: 'danger',
             recorded: 'secondary',
             applied: 'success',
+            pending_runtime: 'warning',
+            not_provisioned: 'secondary',
+            used: 'secondary',
         };
         return map[value] || 'secondary';
     }
@@ -204,6 +207,23 @@
         const refreshButton = document.getElementById('ws-refresh');
         const form = document.getElementById('ws-create-form');
         const submitButton = document.getElementById('ws-create-submit');
+        const profileSelect = document.getElementById('ws-profile');
+        const labConfirmWrap = document.getElementById('ws-lab-confirm-wrap');
+        const labConfirm = document.getElementById('ws-lab-confirm');
+
+        function updateLabConfirmation() {
+            if (!labConfirmWrap || !profileSelect) return;
+            const isLab = profileSelect.value === 'security-lab';
+            labConfirmWrap.classList.toggle('d-none', !isLab);
+            if (!isLab && labConfirm) {
+                labConfirm.checked = false;
+            }
+        }
+
+        if (profileSelect) {
+            profileSelect.addEventListener('change', updateLabConfirmation);
+            updateLabConfirmation();
+        }
 
         async function loadWorkspaces() {
             try {
@@ -258,12 +278,20 @@
                     form.reportValidity();
                     return;
                 }
+                if (profileKey === 'security-lab' && !(labConfirm && labConfirm.checked)) {
+                    showNotice(notice, tr('pages.workspaces.lab_confirm_required', 'Confirm the isolated Security Lab profile before creating this workspace.'), 'danger');
+                    if (labConfirm) labConfirm.focus();
+                    return;
+                }
                 const payload = {
                     managed_user_id: Number(childValue),
                     name,
                     profile_key: profileKey,
                     policy: { presentation_mode: mode },
                 };
+                if (profileKey === 'security-lab') {
+                    payload.security_lab_confirmation = Boolean(labConfirm && labConfirm.checked);
+                }
                 if (note) payload.note = note;
                 const idleHtml = submitButton.innerHTML;
                 setButtonBusy(submitButton, true, tr('pages.workspaces.creating', 'Creating...'));
@@ -273,6 +301,7 @@
                         body: JSON.stringify(payload),
                     });
                     form.reset();
+                    updateLabConfirmation();
                     showNotice(notice, tr('js.workspaces.created', 'Workspace created. Save the supervisor token shown above.'), 'success');
                     if (data.supervisor_token) {
                         tokenValue.textContent = data.supervisor_token;
@@ -329,12 +358,87 @@
         let summaryMode = getPath(ws, 'policy.settings.presentation_mode', 'automatic');
         let summaryData = null;
         let auditData = null;
+        let displaySessions = [];
         let firstDetailLoad = true;
 
         const el = (id) => document.getElementById(id);
 
         function clearNotice() {
             hideNotice(notice);
+        }
+
+        function clearSupervisorToken() {
+            const panel = el('wd-token-panel');
+            const value = el('wd-token-value');
+            if (value) value.textContent = '';
+            if (panel) panel.classList.add('d-none');
+        }
+
+        function showSupervisorToken(token) {
+            const panel = el('wd-token-panel');
+            const value = el('wd-token-value');
+            if (!panel || !value) return;
+            value.textContent = token || '';
+            panel.classList.remove('d-none');
+            panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+
+        function clearDisplayToken() {
+            const panel = el('wd-display-token-panel');
+            const value = el('wd-display-token-value');
+            const expiry = el('wd-display-token-expiry');
+            if (value) value.textContent = '';
+            if (expiry) expiry.textContent = '';
+            if (panel) panel.classList.add('d-none');
+        }
+
+        function showDisplayToken(token, session) {
+            const panel = el('wd-display-token-panel');
+            const value = el('wd-display-token-value');
+            const expiry = el('wd-display-token-expiry');
+            if (!panel || !value) return;
+            value.textContent = token || '';
+            if (expiry) {
+                expiry.textContent = tr('pages.workspaces.display_token_expiry', 'Expires {when}', {
+                    when: formatDate(getPath(session || {}, 'expires_at')),
+                });
+            }
+            panel.classList.remove('d-none');
+            panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+
+        const supervisorTokenCopy = el('wd-token-copy');
+        if (supervisorTokenCopy) {
+            supervisorTokenCopy.addEventListener('click', async () => {
+                const valueEl = el('wd-token-value');
+                try {
+                    await navigator.clipboard.writeText(valueEl ? (valueEl.textContent || '') : '');
+                    supervisorTokenCopy.textContent = tr('pages.workspaces.copied', 'Copied');
+                } catch (_err) {
+                    showNotice(notice, tr('js.workspaces.copy_failed', 'Could not copy automatically. Select the token and copy it manually.'), 'warning');
+                }
+            });
+        }
+        const supervisorTokenClose = el('wd-token-close');
+        if (supervisorTokenClose) {
+            supervisorTokenClose.addEventListener('click', clearSupervisorToken);
+        }
+
+        const displayTokenCopy = el('wd-display-token-copy');
+        if (displayTokenCopy) {
+            displayTokenCopy.addEventListener('click', async () => {
+                const valueEl = el('wd-display-token-value');
+                try {
+                    await navigator.clipboard.writeText(valueEl ? (valueEl.textContent || '') : '');
+                    displayTokenCopy.textContent = tr('pages.workspaces.copied', 'Copied');
+                } catch (_err) {
+                    showNotice(notice, tr('js.workspaces.copy_failed', 'Could not copy automatically. Select the token and copy it manually.'), 'warning');
+                }
+            });
+        }
+        const displayTokenClose = el('wd-display-token-close');
+        if (displayTokenClose) {
+            displayTokenClose.addEventListener('click', clearDisplayToken);
         }
 
         function renderHeader() {
@@ -383,6 +487,7 @@
                 '</div>' +
                 '<div class="d-flex gap-2 flex-wrap">' +
                 '<button type="button" class="btn btn-sm ' + primaryClass + '" data-ws-lifecycle="' + primaryAction + '">' + esc(primaryLabel) + '</button>' +
+                '<button type="button" class="btn btn-sm btn-outline-warning" data-ws-rotate-token><i class="fas fa-rotate me-1"></i>' + esc(tr('pages.workspaces.rotate_token', 'Rotate supervisor token')) + '</button>' +
                 '</div>' +
                 '</div>' +
                 '<div class="alert alert-secondary small mt-3 mb-0"><i class="fas fa-circle-info me-1"></i>' + esc(tr('pages.workspaces.control_plane_note', 'The control plane records desired state and policy. Changes take effect when a local supervisor polls this record and reports back. This MVP does not launch containers itself.')) + '</div>' +
@@ -404,6 +509,30 @@
             body.querySelectorAll('[data-ws-lifecycle]').forEach((button) => {
                 button.addEventListener('click', () => handleLifecycle(button));
             });
+            body.querySelectorAll('[data-ws-rotate-token]').forEach((button) => {
+                button.addEventListener('click', () => handleRotateToken(button));
+            });
+        }
+
+        async function handleRotateToken(button) {
+            clearNotice();
+            if (!window.confirm(tr('pages.workspaces.confirm_rotate_token', 'Rotate the supervisor token? The previous token stops working immediately. Store the new token when it is shown; it is shown only once.'))) {
+                return;
+            }
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                const data = await api(baseApi + '/supervisor-token/rotate', {
+                    method: 'POST',
+                });
+                showSupervisorToken(data.supervisor_token);
+                showNotice(notice, tr('js.workspaces.token_rotated', 'Supervisor token rotated. The previous token no longer works.'), 'success');
+                await Promise.allSettled([loadDetail(false), loadAudit()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
         }
 
         async function handleLifecycle(button) {
@@ -559,6 +688,20 @@
                 '<div class="col-md-2"><label class="form-label small" for="wd-policy-channel">' + esc(tr('pages.workspaces.updates_channel', 'Updates')) + '</label><input type="text" class="form-control form-control-sm" id="wd-policy-channel" value="' + esc(getPath(p, 'updates.channel', 'stable')) + '" disabled></div>' +
                 '</div>' +
 
+                '<div class="col-12 mt-3">' +
+                '<h6 class="mb-1">' + esc(tr('pages.workspaces.backups_policy_heading', 'Scheduled backups')) + '</h6>' +
+                '<div class="row g-2 align-items-end">' +
+                '<div class="col-md-4"><div class="form-check form-switch">' +
+                '<input class="form-check-input" type="checkbox" role="switch" id="wd-policy-backup-enabled" data-policy="backups_enabled"' + (getPath(p, 'backups.enabled', false) ? ' checked' : '') + '>' +
+                '<label class="form-check-label small" for="wd-policy-backup-enabled">' + esc(tr('pages.workspaces.field_backups_enabled', 'Allow scheduled project snapshots')) + '</label>' +
+                '</div></div>' +
+                '<div class="col-md-3"><label class="form-label small" for="wd-policy-backup-interval">' + esc(tr('pages.workspaces.field_backup_interval', 'Snapshot interval (minutes)')) + '</label>' +
+                '<input type="number" class="form-control form-control-sm" id="wd-policy-backup-interval" data-policy="backup_interval" min="15" max="1440" step="1" value="' + esc(getPath(p, 'backups.interval_minutes', 60)) + '"></div>' +
+                '<div class="col-md-2"><label class="form-label small" for="wd-policy-backup-keep">' + esc(tr('pages.workspaces.field_backup_keep', 'Snapshots to keep')) + '</label>' +
+                '<input type="number" class="form-control form-control-sm" id="wd-policy-backup-keep" data-policy="backup_keep" min="1" max="10" step="1" value="' + esc(getPath(p, 'backups.keep', 3)) + '"></div>' +
+                '<div class="col-md-3"><div class="small text-secondary">' + esc(tr('pages.workspaces.backups_policy_help', 'Scheduled snapshots capture project files only. The local supervisor applies this schedule.')) + '</div></div>' +
+                '</div></div>' +
+
                 '<div class="row g-2 align-items-end mt-3">' +
                 '<div class="col-md-6"><label class="form-label small" for="wd-policy-note">' + esc(tr('pages.workspaces.policy_note', 'Note for this policy version (optional)')) + '</label><input type="text" class="form-control form-control-sm" id="wd-policy-note" maxlength="240" placeholder="' + esc(tr('pages.workspaces.policy_note_placeholder', 'Why this change is being made')) + '"></div>' +
                 '<div class="col-md-6 d-flex gap-2 justify-content-md-end">' +
@@ -617,6 +760,13 @@
             p.quotas.session_minutes = Number(form.querySelector('[data-policy="session_minutes"]').value);
             p.updates = p.updates || {};
             p.updates.channel = getPath(p, 'updates.channel', 'stable') || 'stable';
+            const backupEnabled = form.querySelector('[data-policy="backups_enabled"]');
+            const backupInterval = form.querySelector('[data-policy="backup_interval"]');
+            const backupKeep = form.querySelector('[data-policy="backup_keep"]');
+            p.backups = p.backups || {};
+            if (backupEnabled) p.backups.enabled = backupEnabled.checked;
+            if (backupInterval) p.backups.interval_minutes = Number(backupInterval.value);
+            if (backupKeep) p.backups.keep = Number(backupKeep.value);
             return p;
         }
 
@@ -687,7 +837,7 @@
                 } else {
                     showNotice(notice, tr('js.workspaces.policy_applied', 'Policy version {version} applied.', { version: data.policy && data.policy.version }), 'success');
                     await loadDetail(true);
-                    await loadAudit();
+                    await Promise.all([loadAudit(), loadBackups()]);
                 }
             } catch (err) {
                 showNotice(notice, err.message, 'danger');
@@ -712,7 +862,207 @@
                 });
                 showNotice(notice, tr('js.workspaces.policy_rolled_back', 'Policy rolled back in a new version {version}.', { version: data.policy && data.policy.version }), 'success');
                 await loadDetail(true);
-                await loadAudit();
+                await Promise.all([loadAudit(), loadBackups()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
+        }
+
+        /* ---------------------------- Policy layers ------------------------- */
+
+        function renderLayers() {
+            const body = el('wd-layers-body');
+            if (!body) return;
+            const layers = ws.policy_layers || {};
+            const householdId = ws.household_id !== null && ws.household_id !== undefined
+                ? ws.household_id
+                : getPath(layers, 'household.target_id', null);
+            const childId = getPath(ws, 'managed_user.id', getPath(layers, 'child.target_id', null));
+            const ageProfiles = (ws.age_profiles && ws.age_profiles.length)
+                ? ws.age_profiles
+                : [
+                    { key: 'under8', label: 'Under 8' },
+                    { key: 'eight12', label: '8 to 12' },
+                    { key: 'teen', label: 'Teen' },
+                ];
+            const inheritOption = '<option value="">' + esc(tr('pages.workspaces.layer_inherit', 'Inherit (not set in this layer)')) + '</option>';
+
+            function renderEditor(scope, titleKey, fallbackTitle) {
+                const layer = layers[scope] || {};
+                const settings = layer.settings || {};
+                const currentMode = settings.presentation_mode || '';
+                const currentAge = getPath(settings, 'content.age_profile', '');
+                const triValue = (path) => {
+                    const value = getPath(settings, path, null);
+                    return value === true ? 'true' : value === false ? 'false' : '';
+                };
+                const modeOptions = inheritOption + [
+                    ['automatic', tr('pages.workspaces.mode_automatic', 'Automatic')],
+                    ['guided', tr('pages.workspaces.mode_guided', 'Guided')],
+                    ['technical', tr('pages.workspaces.mode_technical', 'Technical')],
+                ].map(([value, label]) => '<option value="' + value + '"' + (currentMode === value ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
+                const ageOptions = inheritOption + ageProfiles.map((item) =>
+                    '<option value="' + esc(item.key) + '"' + (currentAge === item.key ? ' selected' : '') + '>' + esc(item.label) + '</option>'
+                ).join('');
+                const triOptions = (current) =>
+                    '<option value=""' + (current === '' ? ' selected' : '') + '>' + esc(tr('pages.workspaces.layer_inherit', 'Inherit (not set in this layer)')) + '</option>' +
+                    '<option value="true"' + (current === 'true' ? ' selected' : '') + '>' + esc(tr('pages.workspaces.layer_true', 'Yes')) + '</option>' +
+                    '<option value="false"' + (current === 'false' ? ' selected' : '') + '>' + esc(tr('pages.workspaces.layer_false', 'No')) + '</option>';
+                const versionLine = layer.id !== null && layer.id !== undefined
+                    ? tr('pages.workspaces.layer_version_line', 'Layer version {version} · updated {when}', {
+                        version: layer.version,
+                        when: formatDate(layer.updated_at),
+                    }) + (layer.note ? ' · ' + tr('pages.workspaces.layer_note_saved', 'Note: {note}', { note: layer.note }) : '')
+                    : tr('pages.workspaces.layer_not_set', 'No overrides saved in this layer yet.');
+                const prefix = 'wd-layer-' + scope;
+                const saveLabel = scope === 'household'
+                    ? tr('pages.workspaces.layer_save_household', 'Save household defaults')
+                    : tr('pages.workspaces.layer_save_child', 'Save child defaults');
+                const fields =
+                    '<div class="col-sm-6">' +
+                    '<label class="form-label small" for="' + prefix + '-mode">' + esc(tr('pages.workspaces.layer_field_mode', 'Presentation mode')) + '</label>' +
+                    '<select class="form-select form-select-sm" id="' + prefix + '-mode" data-layer-field="presentation_mode">' + modeOptions + '</select>' +
+                    '</div>' +
+                    '<div class="col-sm-6">' +
+                    '<label class="form-label small" for="' + prefix + '-age">' + esc(tr('pages.workspaces.field_age', 'Content age profile')) + '</label>' +
+                    '<select class="form-select form-select-sm" id="' + prefix + '-age" data-layer-field="age_profile">' + ageOptions + '</select>' +
+                    '</div>' +
+                    '<div class="col-sm-6">' +
+                    '<label class="form-label small" for="' + prefix + '-web">' + esc(tr('pages.workspaces.field_web_enabled', 'Allow workspace web browsing')) + '</label>' +
+                    '<select class="form-select form-select-sm" id="' + prefix + '-web" data-layer-field="web_enabled">' + triOptions(triValue('network.web_enabled')) + '</select>' +
+                    '</div>' +
+                    '<div class="col-sm-6">' +
+                    '<label class="form-label small" for="' + prefix + '-grants">' + esc(tr('pages.workspaces.field_allow_grants', 'Allow project network grants after review')) + '</label>' +
+                    '<select class="form-select form-select-sm" id="' + prefix + '-grants" data-layer-field="allow_project_grants">' + triOptions(triValue('network.allow_project_grants')) + '</select>' +
+                    '</div>' +
+                    '<div class="col-sm-6">' +
+                    '<label class="form-label small" for="' + prefix + '-unscanned">' + esc(tr('pages.workspaces.layer_field_allow_unscanned', 'Allow unscanned packages')) + '</label>' +
+                    '<select class="form-select form-select-sm" id="' + prefix + '-unscanned" data-layer-field="allow_unscanned">' + triOptions(triValue('packages.allow_unscanned')) + '</select>' +
+                    '</div>' +
+                    '<div class="col-sm-6">' +
+                    '<label class="form-label small" for="' + prefix + '-note">' + esc(tr('pages.workspaces.layer_note_label', 'Layer note (optional)')) + '</label>' +
+                    '<input type="text" class="form-control form-control-sm" id="' + prefix + '-note" data-layer-note maxlength="240" value="' + esc(layer.note || '') + '" placeholder="' + esc(tr('pages.workspaces.policy_note_placeholder', 'Why this change is being made')) + '">' +
+                    '</div>';
+                return (
+                    '<div class="col-lg-6">' +
+                    '<form class="border rounded p-3 h-100" data-ws-layer-form data-layer-scope="' + scope + '" novalidate>' +
+                    '<div class="d-flex align-items-start justify-content-between gap-2 mb-2 flex-wrap">' +
+                    '<h6 class="mb-0">' + esc(tr(titleKey, fallbackTitle)) + '</h6>' +
+                    '<span class="small text-secondary">' + esc(versionLine) + '</span>' +
+                    '</div>' +
+                    '<div class="row g-2">' + fields + '</div>' +
+                    '<div class="d-flex gap-2 flex-wrap mt-3">' +
+                    '<button type="submit" class="btn btn-sm guardian-btn-sage" data-layer-save>' + esc(saveLabel) + '</button>' +
+                    (layer.id !== null && layer.id !== undefined
+                        ? '<button type="button" class="btn btn-sm btn-outline-danger" data-ws-layer-clear="' + esc(layer.id) + '">' + esc(tr('pages.workspaces.clear_layer', 'Clear layer')) + '</button>'
+                        : '') +
+                    '</div>' +
+                    '</form></div>'
+                );
+            }
+
+            body.innerHTML =
+                '<div class="alert alert-secondary small"><i class="fas fa-circle-info me-1"></i>' + esc(tr('pages.workspaces.layers_intro', 'These layers are partial policy patches combined in order: household defaults, then child defaults, then workspace overrides. Saving merges into the existing layer; fields left on inherit stay absent from this layer, and any existing override remains until the layer is cleared. The effective policy is shown in the Policy card.')) + '</div>' +
+                ((householdId === null || childId === null)
+                    ? '<div class="alert alert-warning small">' + esc(tr('pages.workspaces.layer_missing_ids', 'Could not determine the household or child for this policy layer.')) + '</div>'
+                    : '') +
+                '<div class="row g-3">' +
+                renderEditor('household', 'pages.workspaces.layer_household_title', 'Household defaults') +
+                renderEditor('child', 'pages.workspaces.layer_child_title', 'Child defaults') +
+                '</div>';
+
+            body.querySelectorAll('[data-ws-layer-form]').forEach((form) => {
+                form.addEventListener('submit', (event) => handleSaveLayer(form, event));
+            });
+            body.querySelectorAll('[data-ws-layer-clear]').forEach((button) => {
+                button.addEventListener('click', () => handleClearLayer(button.dataset.wsLayerClear, button));
+            });
+        }
+
+        async function handleSaveLayer(form, event) {
+            event.preventDefault();
+            clearNotice();
+            const scope = form.dataset.layerScope;
+            const householdId = ws.household_id !== null && ws.household_id !== undefined ? Number(ws.household_id) : null;
+            const childId = getPath(ws, 'managed_user.id', null);
+            const targetId = scope === 'household' ? householdId : (childId !== null && childId !== undefined ? Number(childId) : null);
+            if (!householdId || !targetId) {
+                showNotice(notice, tr('pages.workspaces.layer_missing_ids', 'Could not determine the household or child for this policy layer.'), 'danger');
+                return;
+            }
+            const settings = {};
+            const mode = form.querySelector('[data-layer-field="presentation_mode"]').value;
+            if (mode) settings.presentation_mode = mode;
+            const age = form.querySelector('[data-layer-field="age_profile"]').value;
+            if (age) {
+                settings.content = settings.content || {};
+                settings.content.age_profile = age;
+            }
+            const web = form.querySelector('[data-layer-field="web_enabled"]').value;
+            if (web !== '') {
+                settings.network = settings.network || {};
+                settings.network.web_enabled = web === 'true';
+            }
+            const grants = form.querySelector('[data-layer-field="allow_project_grants"]').value;
+            if (grants !== '') {
+                settings.network = settings.network || {};
+                settings.network.allow_project_grants = grants === 'true';
+            }
+            const unscanned = form.querySelector('[data-layer-field="allow_unscanned"]').value;
+            if (unscanned !== '') {
+                settings.packages = settings.packages || {};
+                settings.packages.allow_unscanned = unscanned === 'true';
+            }
+            const existing = (ws.policy_layers || {})[scope] || {};
+            const payload = {
+                household_id: householdId,
+                scope: scope,
+                target_id: targetId,
+                settings: settings,
+            };
+            const noteInput = form.querySelector('[data-layer-note]');
+            const note = noteInput ? noteInput.value.trim() : '';
+            if (note) payload.note = note;
+            if (existing.id !== null && existing.id !== undefined && existing.version !== null && existing.version !== undefined) {
+                payload.expected_version = existing.version;
+            }
+            const button = form.querySelector('[data-layer-save]');
+            const idle = button ? button.innerHTML : '';
+            if (button) setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                const data = await api('/api/workspaces/policy-layers', {
+                    method: 'PUT',
+                    body: JSON.stringify(payload),
+                });
+                if (data.changed) {
+                    showNotice(notice, tr('js.workspaces.layer_saved', 'Policy layer saved.'), 'success');
+                } else {
+                    showNotice(notice, tr('pages.workspaces.no_changes', 'No changes compared with the current policy.'), 'info');
+                }
+                await loadDetail(true);
+                await Promise.all([loadAudit(), loadBackups()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                if (button) setButtonBusy(button, false, '', idle);
+            }
+        }
+
+        async function handleClearLayer(layerId, button) {
+            clearNotice();
+            if (!window.confirm(tr('pages.workspaces.confirm_clear_layer', 'Clear this policy layer? Its overrides will be removed and workspaces will fall back to lower layers.'))) {
+                return;
+            }
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                await api('/api/workspaces/policy-layers/' + encodeURIComponent(layerId), {
+                    method: 'DELETE',
+                });
+                showNotice(notice, tr('js.workspaces.layer_cleared', 'Policy layer cleared.'), 'success');
+                await Promise.all([loadDetail(true), loadAudit(), loadBackups()]);
             } catch (err) {
                 showNotice(notice, err.message, 'danger');
             } finally {
@@ -771,6 +1121,141 @@
         async function loadPackages() {
             const data = await api(baseApi + '/packages');
             renderPackages(data);
+        }
+
+        /* ------------------------------ Backups ------------------------------ */
+
+        function renderBackups(data) {
+            const body = el('wd-backups-body');
+            if (!body) return;
+            const schedule = data.schedule || getPath(ws, 'backups.schedule', {}) || {};
+            const snapshots = data.snapshots || [];
+            const pending = data.pending_actions || [];
+            const actions = data.actions || [];
+            const interval = schedule.interval_minutes !== null && schedule.interval_minutes !== undefined ? schedule.interval_minutes : 60;
+            const keep = schedule.keep !== null && schedule.keep !== undefined ? schedule.keep : 3;
+            const note = data.note || tr('pages.workspaces.backups_note', 'Snapshots contain project files only. They do not capture installed tools or the workspace image; encrypted off-device copies are not implemented.');
+            const actionLabel = (kind) => kind === 'restore'
+                ? tr('pages.workspaces.action_restore', 'Restore')
+                : tr('pages.workspaces.action_backup', 'Backup');
+            const pendingRows = pending.map((action) =>
+                '<li class="mb-1"><strong>' + esc(actionLabel(action.kind)) + '</strong>' +
+                (action.snapshot_file ? ' · <code>' + esc(action.snapshot_file) + '</code>' : '') +
+                (action.note ? ' · ' + esc(tr('pages.workspaces.action_note', 'Note: {note}', { note: action.note })) : '') +
+                ' <span class="small font-monospace text-secondary">' + esc(action.request_id || '') + '</span></li>'
+            ).join('');
+            const actionRows = actions.map((action) =>
+                '<li class="mb-1">' + badge(actionLabel(action.kind), action.kind === 'restore' ? 'warning' : 'info') + ' ' +
+                badge(action.status || '', toneFor(action.status)) + ' ' +
+                esc(formatDate(action.created_at)) +
+                (action.snapshot_file ? ' · <code>' + esc(action.snapshot_file) + '</code>' : '') +
+                (action.detail ? ' · ' + esc(action.detail) : '') +
+                (action.note ? ' · ' + esc(tr('pages.workspaces.action_note', 'Note: {note}', { note: action.note })) : '') +
+                '</li>'
+            ).join('');
+            const snapshotRows = snapshots.map((snapshot) =>
+                '<tr>' +
+                '<td class="small font-monospace text-break">' + esc(snapshot.file_name) + '</td>' +
+                '<td class="small">' + esc(snapshot.reason || '—') + '</td>' +
+                '<td class="small">' + esc(tr('pages.workspaces.snapshot_details', '{bytes} bytes · {files} files · source {source} bytes', {
+                    bytes: snapshot.bytes,
+                    files: snapshot.files,
+                    source: snapshot.source_bytes,
+                })) + '</td>' +
+                '<td class="small text-nowrap">' + esc(formatDate(snapshot.created_at)) + '</td>' +
+                '<td class="text-end"><button type="button" class="btn btn-sm btn-outline-warning" data-ws-restore-snapshot="' + esc(snapshot.id) + '">' + esc(tr('pages.workspaces.restore_snapshot', 'Restore')) + '</button></td>' +
+                '</tr>'
+            ).join('');
+
+            body.innerHTML =
+                '<div class="alert alert-secondary small"><i class="fas fa-circle-info me-1"></i>' + esc(note) + '</div>' +
+                '<div class="border rounded p-3 mb-3">' +
+                '<h6 class="mb-2">' + esc(tr('pages.workspaces.backups_schedule_heading', 'Snapshot schedule')) + '</h6>' +
+                '<div class="small mb-3">' +
+                (schedule.enabled ? badge(tr('pages.workspaces.backups_enabled', 'Enabled'), 'success') : badge(tr('pages.workspaces.backups_disabled', 'Off'), 'secondary')) +
+                ' <span class="text-secondary">' + esc(tr('pages.workspaces.backups_schedule_line', 'Every {interval} minutes · keep last {keep}', { interval, keep })) + '</span>' +
+                '</div>' +
+                '<div class="row g-2 align-items-end">' +
+                '<div class="col-md-8"><label class="form-label small" for="wd-backup-note">' + esc(tr('pages.workspaces.backup_note_label', 'Note for the supervisor (optional)')) + '</label>' +
+                '<input type="text" class="form-control form-control-sm" id="wd-backup-note" maxlength="240" placeholder="' + esc(tr('pages.workspaces.backup_note_placeholder', 'Why this backup is requested')) + '"></div>' +
+                '<div class="col-md-4"><button type="button" class="btn btn-sm guardian-btn-sage w-100" id="wd-backup-create">' + esc(tr('pages.workspaces.create_backup_now', 'Create backup now')) + '</button></div>' +
+                '</div></div>' +
+                '<h6 class="mb-2">' + esc(tr('pages.workspaces.pending_actions_heading', 'Pending backup and restore actions')) + '</h6>' +
+                (pending.length
+                    ? '<ul class="small ps-3 mb-3">' + pendingRows + '</ul>'
+                    : '<p class="small text-secondary mb-3">' + esc(tr('pages.workspaces.no_pending_actions', 'No backup or restore actions are waiting for the supervisor.')) + '</p>') +
+                '<h6 class="mb-2">' + esc(tr('pages.workspaces.snapshots_heading', 'Snapshots')) + '</h6>' +
+                (snapshots.length
+                    ? '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>' +
+                      '<th>' + esc(tr('pages.workspaces.col_file', 'File')) + '</th>' +
+                      '<th>' + esc(tr('pages.workspaces.col_reason', 'Reason')) + '</th>' +
+                      '<th>' + esc(tr('pages.workspaces.col_details', 'Details')) + '</th>' +
+                      '<th>' + esc(tr('pages.workspaces.col_created', 'Created')) + '</th>' +
+                      '<th></th></tr></thead><tbody>' + snapshotRows + '</tbody></table></div>'
+                    : '<p class="small text-secondary mb-0">' + esc(tr('pages.workspaces.no_snapshots', 'No snapshots have been reported by the supervisor yet.')) + '</p>') +
+                (actions.length
+                    ? '<details class="mt-3"><summary class="small text-secondary">' + esc(tr('pages.workspaces.recent_actions_heading', 'Recent backup and restore actions')) + '</summary><ul class="small mt-2 mb-0 ps-3">' + actionRows + '</ul></details>'
+                    : '');
+
+            const createButton = el('wd-backup-create');
+            if (createButton) createButton.addEventListener('click', () => handleCreateBackup(createButton));
+            body.querySelectorAll('[data-ws-restore-snapshot]').forEach((button) => {
+                button.addEventListener('click', () => handleRestoreSnapshot(button.dataset.wsRestoreSnapshot, button));
+            });
+        }
+
+        async function loadBackups() {
+            const body = el('wd-backups-body');
+            try {
+                const data = await api(baseApi + '/backups');
+                renderBackups(data);
+            } catch (err) {
+                if (body) body.innerHTML = '<div class="small text-danger">' + esc(err.message) + '</div>';
+                throw err;
+            }
+        }
+
+        async function handleCreateBackup(button) {
+            clearNotice();
+            const noteInput = el('wd-backup-note');
+            const note = noteInput ? noteInput.value.trim() : '';
+            const payload = { kind: 'backup' };
+            if (note) payload.note = note;
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                await api(baseApi + '/backups/actions', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                });
+                showNotice(notice, tr('js.workspaces.backup_requested', 'Backup requested. The local supervisor will create the snapshot when it next polls.'), 'success');
+                await Promise.all([loadBackups(), loadAudit()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
+        }
+
+        async function handleRestoreSnapshot(snapshotId, button) {
+            clearNotice();
+            if (!window.confirm(tr('pages.workspaces.confirm_restore_snapshot', 'This restores the project files from the selected snapshot when the supervisor next polls; the workspace is stopped while restoring.'))) {
+                return;
+            }
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                await api(baseApi + '/backups/actions', {
+                    method: 'POST',
+                    body: JSON.stringify({ kind: 'restore', snapshot_id: Number(snapshotId) }),
+                });
+                showNotice(notice, tr('js.workspaces.restore_requested', 'Restore requested. The local supervisor will restore the selected snapshot when it next polls and will stop the workspace while restoring.'), 'success');
+                await Promise.all([loadBackups(), loadAudit()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
         }
 
         /* ------------------------------ Reviews ----------------------------- */
@@ -1006,6 +1491,171 @@
             }
         }
 
+        /* ---------------------------- Security Lab -------------------------- */
+
+        function renderLab() {
+            const body = el('wd-lab-body');
+            if (!body) return;
+            const lab = ws.security_lab || {};
+            const profileKey = ws.profile_key || getPath(ws, 'profile.key', '');
+            if (profileKey !== 'security-lab') {
+                body.innerHTML =
+                    '<p class="small mb-2">' + esc(tr('pages.workspaces.lab_starter_info', 'Security Lab is a separate workspace profile with synthetic practice targets, no real internet access and a required isolated VM runtime. Create a workspace with the Security Lab profile to use it.')) + '</p>' +
+                    '<a class="btn btn-sm btn-outline-secondary" href="/workspaces">' + esc(tr('pages.workspaces.lab_create_link', 'Create a Security Lab workspace')) + '</a>';
+                return;
+            }
+            const provisioned = Boolean(lab.provisioned);
+            const status = lab.status || 'not_provisioned';
+            const targets = Array.isArray(lab.targets) ? lab.targets : [];
+            const targetRows = targets.map((target) =>
+                '<li class="mb-2">' +
+                '<div class="small fw-semibold">' + esc(target.name || target.key || '') +
+                (target.key ? ' <span class="font-monospace text-secondary fw-normal">' + esc(target.key) + '</span>' : '') +
+                '</div>' +
+                (target.purpose ? '<div class="small">' + esc(target.purpose) + '</div>' : '') +
+                (target.host ? '<div class="small text-secondary font-monospace">' + esc(target.host) + '</div>' : '') +
+                '</li>'
+            ).join('');
+            body.innerHTML =
+                '<div class="alert alert-warning small"><i class="fas fa-circle-info me-1"></i>' + esc(tr('pages.workspaces.lab_no_internet', 'No real internet access: synthetic practice targets only. Running the lab requires an isolated VM runtime that is not included in this control plane.')) + '</div>' +
+                '<div class="ws-kv-grid mb-3">' +
+                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.lab_status_label', 'Lab status')) + '</div><div>' + badge(status, toneFor(status)) + '</div></div>' +
+                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.lab_id_label', 'Lab ID')) + '</div><div class="small font-monospace">' + esc(lab.lab_id || tr('pages.workspaces.lab_not_provisioned', 'Not provisioned')) + '</div></div>' +
+                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.lab_runtime_label', 'Runtime')) + '</div><div class="small">' + esc(lab.runtime || 'kvm-vm') + ' · ' + esc(tr('pages.workspaces.lab_runtime_requires_vm', 'Isolated VM runtime required (not included or launched by this control plane)')) + '</div></div>' +
+                '<div><div class="ws-kv-label">' + esc(tr('pages.workspaces.lab_created_label', 'Created')) + '</div><div class="small">' + esc(formatDate(lab.created_at)) + '</div></div>' +
+                '</div>' +
+                '<h6 class="mb-2">' + esc(tr('pages.workspaces.lab_targets_heading', 'Synthetic practice targets')) + '</h6>' +
+                (targetRows
+                    ? '<ul class="small ps-3 mb-3">' + targetRows + '</ul>'
+                    : '<p class="small text-secondary">' + esc(tr('pages.workspaces.no_lab_targets', 'No practice targets are recorded.')) + '</p>') +
+                (!provisioned
+                    ? '<button type="button" class="btn btn-sm guardian-btn-sage" id="wd-lab-provision">' + esc(tr('pages.workspaces.provision_lab', 'Provision lab record')) + '</button>'
+                    : '');
+            const provisionButton = el('wd-lab-provision');
+            if (provisionButton) provisionButton.addEventListener('click', () => handleProvisionLab(provisionButton));
+        }
+
+        async function handleProvisionLab(button) {
+            clearNotice();
+            if (!window.confirm(tr('pages.workspaces.confirm_provision_lab', 'Provision the Security Lab record? This confirms the isolated lab profile uses synthetic practice targets only with no real internet, and requires a separately supplied VM runtime.'))) {
+                return;
+            }
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                await api(baseApi + '/security-lab/provision', {
+                    method: 'POST',
+                    body: JSON.stringify({ confirm_isolated_lab: true }),
+                });
+                showNotice(notice, tr('js.workspaces.lab_provisioned', 'Security Lab record provisioned. Running the isolated VM runtime still requires a separate VM supervisor.'), 'success');
+                await Promise.all([loadDetail(false), loadAudit()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
+        }
+
+        /* --------------------------- Display sessions ----------------------- */
+
+        function renderDisplaySessions(sessions) {
+            const body = el('wd-display-body');
+            if (!body) return;
+            const running = ws.state === 'running';
+            const sessionRows = (sessions || []).map((session) => {
+                const status = session.status || '';
+                const canRevoke = status === 'pending' || status === 'active';
+                return (
+                    '<tr>' +
+                    '<td class="small font-monospace text-break">' + esc(session.session_id) + '</td>' +
+                    '<td>' + badge(status, toneFor(status)) + '</td>' +
+                    '<td class="small text-nowrap">' + esc(tr('pages.workspaces.display_expires', 'Expires {when}', { when: formatDate(session.expires_at) })) +
+                    (session.activated_at ? '<div class="text-secondary">' + esc(tr('pages.workspaces.display_activated', 'Activated {when}', { when: formatDate(session.activated_at) })) + '</div>' : '') +
+                    '</td>' +
+                    '<td class="small">' + esc(session.transport || '') + (session.display_protocol ? ' · ' + esc(session.display_protocol) : '') + '</td>' +
+                    '<td class="text-end">' + (canRevoke
+                        ? '<button type="button" class="btn btn-sm btn-outline-danger" data-ws-revoke-display="' + esc(session.session_id) + '">' + esc(tr('pages.workspaces.revoke_display_session', 'Revoke')) + '</button>'
+                        : '') + '</td>' +
+                    '</tr>'
+                );
+            }).join('');
+            body.innerHTML =
+                '<p class="small text-secondary">' + esc(tr('pages.workspaces.display_intro', 'The display uses a local viewer with an RFB/WebSocket transport. It does not provide remote internet access or file and clipboard access.')) + '</p>' +
+                '<div class="d-flex align-items-center gap-2 flex-wrap mb-3">' +
+                '<button type="button" class="btn btn-sm guardian-btn-sage" id="wd-display-create"' + (running ? '' : ' disabled') + '><i class="fas fa-display me-1"></i>' + esc(tr('pages.workspaces.create_display_session', 'Create display session')) + '</button>' +
+                (running ? '' : '<span class="small text-secondary">' + esc(tr('pages.workspaces.display_running_required', 'The workspace must be running to create a display session.')) + '</span>') +
+                '</div>' +
+                '<h6 class="mb-2">' + esc(tr('pages.workspaces.display_sessions_heading', 'Recent display sessions')) + '</h6>' +
+                (sessions && sessions.length
+                    ? '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>' +
+                      '<th>' + esc(tr('pages.workspaces.col_session', 'Session')) + '</th>' +
+                      '<th>' + esc(tr('pages.workspaces.col_status', 'Status')) + '</th>' +
+                      '<th>' + esc(tr('pages.workspaces.col_expires', 'Expires')) + '</th>' +
+                      '<th>' + esc(tr('pages.workspaces.col_transport', 'Transport')) + '</th>' +
+                      '<th></th></tr></thead><tbody>' + sessionRows + '</tbody></table></div>'
+                    : '<p class="small text-secondary mb-0">' + esc(tr('pages.workspaces.no_display_sessions', 'No display sessions have been created yet.')) + '</p>');
+            const createButton = el('wd-display-create');
+            if (createButton) createButton.addEventListener('click', () => handleCreateDisplay(createButton));
+            body.querySelectorAll('[data-ws-revoke-display]').forEach((button) => {
+                button.addEventListener('click', () => handleRevokeDisplay(button.dataset.wsRevokeDisplay, button));
+            });
+        }
+
+        async function loadDisplaySessions() {
+            const body = el('wd-display-body');
+            try {
+                const data = await api(baseApi + '/display-sessions');
+                displaySessions = data.sessions || [];
+                renderDisplaySessions(displaySessions);
+            } catch (err) {
+                if (body) body.innerHTML = '<div class="small text-danger">' + esc(err.message) + '</div>';
+                throw err;
+            }
+        }
+
+        async function handleCreateDisplay(button) {
+            clearNotice();
+            if (ws.state !== 'running') {
+                showNotice(notice, tr('js.workspaces.display_not_running', 'The workspace must be running before a display session can be created.'), 'warning');
+                return;
+            }
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                const data = await api(baseApi + '/display-sessions', {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
+                showDisplayToken(data.token, data.session);
+                showNotice(notice, tr('js.workspaces.display_created', 'Display session created. Store the token now; it is shown only once.'), 'success');
+                await Promise.all([loadDisplaySessions(), loadAudit()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
+        }
+
+        async function handleRevokeDisplay(sessionId, button) {
+            clearNotice();
+            if (!window.confirm(tr('pages.workspaces.confirm_revoke_display', 'Revoke this display session? A local viewer using it loses access to the workspace display.'))) {
+                return;
+            }
+            const idle = button.innerHTML;
+            setButtonBusy(button, true, tr('js.workspaces.working', 'Working...'));
+            try {
+                await api(baseApi + '/display-sessions/' + encodeURIComponent(sessionId) + '/revoke', {
+                    method: 'POST',
+                });
+                showNotice(notice, tr('js.workspaces.display_revoked', 'Display session revoked.'), 'success');
+                await Promise.all([loadDisplaySessions(), loadAudit()]);
+            } catch (err) {
+                showNotice(notice, err.message, 'danger');
+            } finally {
+                setButtonBusy(button, false, '', idle);
+            }
+        }
+
         /* ------------------------------ Audit ------------------------------- */
 
         function renderAudit() {
@@ -1103,17 +1753,24 @@
             if (resetPolicy || firstDetailLoad) {
                 renderPolicy();
             }
+            renderLayers();
+            renderLab();
+            renderDisplaySessions(displaySessions);
             firstDetailLoad = false;
         }
 
         async function refreshAll() {
             clearNotice();
+            clearSupervisorToken();
+            clearDisplayToken();
             const results = await Promise.allSettled([
                 loadDetail(true),
                 loadPackages(),
                 loadReviews(),
                 loadGrants(),
                 loadAudit(),
+                loadBackups(),
+                loadDisplaySessions(),
             ]);
             const failed = results.find((result) => result.status === 'rejected');
             if (failed) {
@@ -1166,6 +1823,9 @@
         renderHeader();
         renderOverview();
         renderPolicy();
+        renderLayers();
+        renderLab();
+        renderDisplaySessions(displaySessions);
         firstDetailLoad = false;
         refreshAll();
     }

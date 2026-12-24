@@ -55,6 +55,10 @@ class Workspace(db.Model):
     reviews = db.relationship('WorkspaceReview', back_populates='workspace', cascade='all, delete-orphan', lazy=True)
     audit_events = db.relationship('WorkspaceAuditEvent', back_populates='workspace', cascade='all, delete-orphan', lazy=True)
     audit_batches = db.relationship('WorkspaceAuditBatch', back_populates='workspace', cascade='all, delete-orphan', lazy=True)
+    snapshots = db.relationship('WorkspaceSnapshot', back_populates='workspace', cascade='all, delete-orphan', lazy=True)
+    backup_actions = db.relationship('WorkspaceBackupAction', back_populates='workspace', cascade='all, delete-orphan', lazy=True)
+    display_sessions = db.relationship('WorkspaceDisplaySession', back_populates='workspace', cascade='all, delete-orphan', lazy=True)
+    security_lab = db.relationship('WorkspaceSecurityLab', back_populates='workspace', uselist=False, cascade='all, delete-orphan', lazy=True)
 
 
 class WorkspacePolicyVersion(db.Model):
@@ -67,6 +71,7 @@ class WorkspacePolicyVersion(db.Model):
     workspace_id = db.Column(db.Integer, db.ForeignKey('workspace.id', ondelete='CASCADE'), nullable=False, index=True)
     version = db.Column(db.Integer, nullable=False)
     settings_json = db.Column(db.JSON, nullable=False, default=dict)
+    overrides_json = db.Column(db.JSON, nullable=True)
     note = db.Column(db.String(240), nullable=True)
     source = db.Column(db.String(20), nullable=False, default='parent')
     rolled_back_from_version = db.Column(db.Integer, nullable=True)
@@ -237,3 +242,96 @@ class WorkspaceAuditEvent(db.Model):
     clock_skew_seconds = db.Column(db.Integer, nullable=True)
 
     workspace = db.relationship('Workspace', back_populates='audit_events')
+
+
+class WorkspacePolicyLayer(db.Model):
+    __tablename__ = 'workspace_policy_layer'
+    __table_args__ = (
+        db.UniqueConstraint('household_id', 'scope', 'target_id', name='uq_workspace_policy_layer_scope'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id', ondelete='CASCADE'), nullable=False, index=True)
+    scope = db.Column(db.String(16), nullable=False)
+    target_id = db.Column(db.Integer, nullable=False)
+    settings_json = db.Column(db.JSON, nullable=False, default=dict)
+    version = db.Column(db.Integer, nullable=False, default=1)
+    note = db.Column(db.String(240), nullable=True)
+    updated_by = db.Column(db.String(80), nullable=False, default='parent')
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class WorkspaceSnapshot(db.Model):
+    __tablename__ = 'workspace_snapshot'
+    __table_args__ = (
+        db.UniqueConstraint('workspace_id', 'file_name', name='uq_workspace_snapshot_file'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    workspace_id = db.Column(db.Integer, db.ForeignKey('workspace.id', ondelete='CASCADE'), nullable=False, index=True)
+    request_id = db.Column(db.String(80), nullable=True, index=True)
+    reason = db.Column(db.String(32), nullable=False, default='manual')
+    file_name = db.Column(db.String(255), nullable=False)
+    sha256 = db.Column(db.String(64), nullable=False)
+    bytes = db.Column(db.Integer, nullable=False)
+    source_bytes = db.Column(db.Integer, nullable=False)
+    files = db.Column(db.Integer, nullable=False)
+    created_by = db.Column(db.String(80), nullable=False, default='supervisor')
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    workspace = db.relationship('Workspace', back_populates='snapshots')
+
+
+class WorkspaceBackupAction(db.Model):
+    __tablename__ = 'workspace_backup_action'
+
+    id = db.Column(db.Integer, primary_key=True)
+    workspace_id = db.Column(db.Integer, db.ForeignKey('workspace.id', ondelete='CASCADE'), nullable=False, index=True)
+    request_id = db.Column(db.String(80), unique=True, nullable=False, index=True)
+    kind = db.Column(db.String(16), nullable=False)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey('workspace_snapshot.id', ondelete='SET NULL'), nullable=True)
+    requested_by = db.Column(db.String(80), nullable=False, default='parent')
+    note = db.Column(db.String(240), nullable=True)
+    status = db.Column(db.String(16), nullable=False, default='pending')
+    detail = db.Column(db.String(255), nullable=True)
+    result_json = db.Column(db.JSON, nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    workspace = db.relationship('Workspace', back_populates='backup_actions')
+    snapshot = db.relationship('WorkspaceSnapshot', lazy='joined')
+
+
+class WorkspaceDisplaySession(db.Model):
+    __tablename__ = 'workspace_display_session'
+
+    id = db.Column(db.Integer, primary_key=True)
+    workspace_id = db.Column(db.Integer, db.ForeignKey('workspace.id', ondelete='CASCADE'), nullable=False, index=True)
+    session_id = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    status = db.Column(db.String(16), nullable=False, default='pending')
+    issued_by = db.Column(db.String(80), nullable=False, default='parent')
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    activated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    used_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    revoked_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    workspace = db.relationship('Workspace', back_populates='display_sessions')
+
+
+class WorkspaceSecurityLab(db.Model):
+    __tablename__ = 'workspace_security_lab'
+
+    id = db.Column(db.Integer, primary_key=True)
+    workspace_id = db.Column(db.Integer, db.ForeignKey('workspace.id', ondelete='CASCADE'), unique=True, nullable=False, index=True)
+    lab_id = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    status = db.Column(db.String(24), nullable=False, default='pending_runtime')
+    targets_json = db.Column(db.JSON, nullable=False, default=list)
+    confirmation_json = db.Column(db.JSON, nullable=False, default=dict)
+    created_by = db.Column(db.String(80), nullable=False, default='parent')
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+    workspace = db.relationship('Workspace', back_populates='security_lab')

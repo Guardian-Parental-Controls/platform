@@ -121,6 +121,11 @@ DEFAULT_POLICY = {
     'updates': {
         'channel': 'stable',
     },
+    'backups': {
+        'enabled': False,
+        'interval_minutes': 60,
+        'keep': 3,
+    },
 }
 
 
@@ -203,7 +208,7 @@ def normalize_policy(settings, base=None) -> dict:
 
     _reject_unknown(
         settings,
-        {'presentation_mode', 'packages', 'network', 'review', 'content', 'audit', 'quotas', 'updates'},
+        {'presentation_mode', 'packages', 'network', 'review', 'content', 'audit', 'quotas', 'updates', 'backups'},
         'policy',
     )
     result = deepcopy(base if base is not None else DEFAULT_POLICY)
@@ -271,6 +276,12 @@ def normalize_policy(settings, base=None) -> dict:
     _reject_unknown(updates, {'channel'}, 'updates')
     if updates.get('channel') != 'stable':
         raise WorkspaceValidationError('Only the stable update channel is available in this MVP.', code='invalid_policy')
+
+    backups = _require_dict(result.get('backups'), 'backups')
+    _reject_unknown(backups, {'enabled', 'interval_minutes', 'keep'}, 'backups')
+    _require_bool(backups.get('enabled'), 'backups.enabled')
+    _require_int(backups.get('interval_minutes'), 'backups.interval_minutes', 15, 1440)
+    _require_int(backups.get('keep'), 'backups.keep', 1, 10)
 
     return result
 
@@ -344,6 +355,16 @@ def _effect(path, old, new):
         return f'{labels.get(path.rsplit(".", 1)[1], path)} set to {new}.'
     if path == 'updates.channel':
         return f'Image update channel set to {new}.'
+    if path == 'backups.enabled':
+        return (
+            'Scheduled project snapshots are on for this workspace.'
+            if new
+            else 'Scheduled project snapshots are off for this workspace.'
+        )
+    if path == 'backups.interval_minutes':
+        return f'Scheduled snapshots run every {new} minutes while the workspace is running.'
+    if path == 'backups.keep':
+        return f'The last {new} scheduled snapshots are kept on this device.'
     return f'{path} changed from {old!r} to {new!r}.'
 
 
@@ -387,6 +408,58 @@ def resolve_policy(layers) -> dict:
         if not isinstance(layer, dict):
             raise WorkspaceValidationError(f'Policy layer {index + 1} must be an object.', code='invalid_policy')
         result = merge_policy_patch(result, layer)
+    return result
+
+
+def extract_policy_patch(settings) -> dict:
+    """Validate a partial policy and return only the settings it overrides.
+
+    The returned mapping is suitable for storage as a household, child or
+    workspace layer: omitted keys inherit from lower layers/defaults.
+    """
+    if settings is None:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise WorkspaceValidationError('Policy settings must be an object.', code='invalid_policy')
+    full = normalize_policy(settings)
+    patch = {}
+    if 'presentation_mode' in settings:
+        patch['presentation_mode'] = full['presentation_mode']
+    for section in ('packages', 'network', 'audit', 'quotas', 'updates', 'backups'):
+        if section in settings:
+            patch[section] = {
+                key: deepcopy(full[section][key])
+                for key in settings[section]
+            }
+    if 'content' in settings:
+        content = {}
+        if 'age_profile' in settings['content']:
+            content['age_profile'] = full['content']['age_profile']
+        if 'blocked_categories' in settings['content']:
+            content['blocked_categories'] = deepcopy(full['content']['blocked_categories'])
+        patch['content'] = content
+    if 'review' in settings:
+        review = {}
+        if 'external_actions' in settings['review']:
+            review['external_actions'] = {
+                key: full['review']['external_actions'][key]
+                for key in settings['review']['external_actions']
+            }
+        patch['review'] = review
+    return patch
+
+
+def prune_policy_patch(patch: dict, base: dict) -> dict:
+    """Drop layer values that are identical to the inherited base policy."""
+    result = {}
+    for key, value in patch.items():
+        inherited = base.get(key)
+        if isinstance(value, dict) and isinstance(inherited, dict):
+            nested = prune_policy_patch(value, inherited)
+            if nested:
+                result[key] = nested
+        elif value != inherited:
+            result[key] = deepcopy(value)
     return result
 
 
