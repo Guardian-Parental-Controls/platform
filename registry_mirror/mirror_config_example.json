@@ -1,0 +1,31 @@
+{
+  "data_dir": "/var/lib/guardian/registry-mirror",
+  "upstreams": [
+    {
+      "url": "https://registry-1.docker.io"
+    }
+  ],
+  "allowed_repositories": [
+    "library/*",
+    "guardian/**"
+  ],
+  "allow_private_upstreams": false,
+  "timeout_seconds": 15,
+  "max_manifest_bytes": 2097152,
+  "max_blob_bytes": 268435456,
+  "max_redirects": 0,
+  "max_json_depth": 32,
+  "max_json_nodes": 100000,
+  "provenance_required": true,
+  "trusted_keys_file": "/etc/guardian/registry-trusted-keys.json",
+  "require_client_auth": true,
+  "workspace_tokens": [
+    {
+      "workspace": "workspace-example",
+      "sha256": "REPLACE_WITH_SHA256_HEX_OF_CLIENT_TOKEN"
+    }
+  ],
+  "admin_token": "REPLACE_WITH_LONG_RANDOM_ADMIN_TOKEN",
+  "host": "127.0.0.1",
+  "port": 8800
+}
