@@ -131,7 +131,7 @@
                                         <button type="submit" class="btn btn-sm btn-outline-secondary fw-bold"><i class="fas fa-sync-alt me-1"></i> {{ t('pages.restrictions.force_sync') }}</button>
                                     </form>
                                     {% endif %}
-                                    <form action="{{ url_for('delete_blocklist_source', source_id=source.id) }}" method="POST" onsubmit="return confirm({{ t('pages.restrictions.delete_confirm', name=source.name)|tojson }});" class="m-0">
+                                    <form action="{{ url_for('delete_blocklist_source', source_id=source.id) }}" method="POST" data-confirm="{{ t('pages.restrictions.delete_confirm', name=source.name) }}" class="m-0">
                                         {{ csrf_field() }}
                                         <button type="submit" class="btn btn-sm btn-outline-danger fw-bold"><i class="fas fa-trash me-1"></i> {{ t('pages.restrictions.delete') }}</button>
                                     </form>

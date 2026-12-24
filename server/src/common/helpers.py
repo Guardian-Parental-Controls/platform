@@ -584,6 +584,31 @@ def parent_can_manage_app_policy(parent_id: int, policy_id: int) -> bool:
     return any(assignment.managed_user_id in accessible_child_ids for assignment in assignments)
 
 
+def get_visible_app_policies(parent_id=None, household_ids=None):
+    """Return app policies visible within the parent's household scope.
+
+    Local-admin mode (no parent account) sees every policy. Legacy policies
+    without a household stay visible only when they are assigned to an
+    accessible child profile.
+    """
+    from src.models import AppPolicy
+
+    policies = AppPolicy.query.order_by(AppPolicy.name.asc()).all()
+    if not parent_id:
+        return policies
+    if household_ids is None:
+        household_ids = get_parent_household_ids(parent_id)
+    household_set = set(household_ids or ())
+    visible = []
+    for policy in policies:
+        if policy.household_id is not None:
+            if policy.household_id in household_set:
+                visible.append(policy)
+        elif parent_can_manage_app_policy(parent_id, policy.id):
+            visible.append(policy)
+    return visible
+
+
 def check_parent_app_policy_access(policy_id: int):
     """Raise 403 when the parent cannot manage an app policy."""
     from flask import abort

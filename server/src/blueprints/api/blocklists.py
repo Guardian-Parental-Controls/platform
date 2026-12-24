@@ -29,16 +29,16 @@ def create_blocklist_source():
 
     if not name:
         flash_t('flash.blocklists.name_required', 'danger')
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     existing = BlocklistSource.query.filter_by(name=name).first()
     if existing:
         flash_t('flash.blocklists.already_exists', 'warning', name=name)
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     if source_type not in {BlocklistSource.TYPE_MANUAL, BlocklistSource.TYPE_EXTERNAL_URL}:
         flash_t('flash.blocklists.unsupported_source', 'danger')
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     validated_url = None
     domains = []
@@ -49,7 +49,7 @@ def create_blocklist_source():
             domains, _ = parse_blocklist_text(manual_domains_raw, strict=True)
     except ValueError as exc:
         flash_t('flash.common.generic_error', 'danger', error=str(exc))
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     source = BlocklistSource(
         name=name,
@@ -83,7 +83,7 @@ def create_blocklist_source():
             count=len(domains),
         )
 
-    return redirect(url_for('ui_dashboard.settings'))
+    return redirect(url_for('ui_dashboard.admin_restrictions'))
 
 
 @api_blocklists_bp.route('/blocklists/sources/<int:source_id>/delete', methods=['POST'])
@@ -118,7 +118,7 @@ def delete_blocklist_source(source_id):
     from app import task_manager
     task_manager.notify_domain_policy_hint(session.get('active_household_id'), reason='blocklist_catalog_updated')
     flash_t('flash.blocklists.deleted', 'success', name=source_name)
-    return redirect(url_for('ui_dashboard.settings'))
+    return redirect(url_for('ui_dashboard.admin_restrictions'))
 
 
 @api_blocklists_bp.route('/blocklists/sources/<int:source_id>/refresh', methods=['POST'])
@@ -129,7 +129,7 @@ def refresh_blocklist_source(source_id):
     from app import task_manager
     success, message = task_manager.refresh_external_blocklist_source(source_id, force=True)
     flash(message, 'success' if success else 'warning')
-    return redirect(url_for('ui_dashboard.settings'))
+    return redirect(url_for('ui_dashboard.admin_restrictions'))
 
 
 @api_blocklists_bp.route('/blocklists/sources/<int:source_id>/toggle', methods=['POST'])
@@ -152,7 +152,7 @@ def toggle_blocklist_source(source_id):
         name=source.name,
         state=t('flash.blocklists.enabled' if source.is_enabled else 'flash.blocklists.disabled'),
     )
-    return redirect(url_for('ui_dashboard.settings'))
+    return redirect(url_for('ui_dashboard.admin_restrictions'))
 
 
 @api_blocklists_bp.route('/blocklists/sources/<int:source_id>/domains/add', methods=['POST'])
@@ -165,19 +165,19 @@ def add_blocklist_domain(source_id):
         abort(403)
     if source.source_type != BlocklistSource.TYPE_MANUAL:
         flash_t('flash.blocklists.manual_only', 'warning')
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     raw_domain = request.form.get('domain')
     try:
         domain = normalize_domain(raw_domain)
     except ValueError as exc:
         flash_t('flash.common.generic_error', 'danger', error=str(exc))
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     existing = BlocklistDomain.query.filter_by(source_id=source.id, domain=domain).first()
     if existing:
         flash_t('flash.blocklists.domain_exists', 'warning', domain=domain, name=source.name)
-        return redirect(url_for('ui_dashboard.settings'))
+        return redirect(url_for('ui_dashboard.admin_restrictions'))
 
     db.session.add(BlocklistDomain(source_id=source.id, domain=domain))
     source.content_revision = compute_source_revision(
@@ -192,7 +192,7 @@ def add_blocklist_domain(source_id):
     from app import task_manager
     task_manager.notify_domain_policy_hint(session.get('active_household_id'), reason='blocklist_catalog_updated')
     flash_t('flash.blocklists.domain_added', 'success', domain=domain, name=source.name)
-    return redirect(url_for('ui_dashboard.settings'))
+    return redirect(url_for('ui_dashboard.admin_restrictions'))
 
 
 @api_blocklists_bp.route('/blocklists/sources/<int:source_id>/domains/<int:domain_id>/delete', methods=['POST'])
@@ -219,7 +219,7 @@ def delete_blocklist_domain(source_id, domain_id):
     from app import task_manager
     task_manager.notify_domain_policy_hint(session.get('active_household_id'), reason='blocklist_catalog_updated')
     flash_t('flash.blocklists.domain_removed', 'success', domain=domain_text, name=source.name)
-    return redirect(url_for('ui_dashboard.settings'))
+    return redirect(url_for('ui_dashboard.admin_restrictions'))
 
 
 @api_blocklists_bp.route('/managed-users/<int:user_id>/blocklists/update', methods=['POST'])

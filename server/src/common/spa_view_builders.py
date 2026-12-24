@@ -249,7 +249,9 @@ def build_edit_user_profile_context(user_id):
         for assignment in user.blocklist_assignments
         if assignment.source and assignment.source.is_marketplace and assignment.source.preset_id
     ]
-    app_policies = AppPolicy.query.order_by(AppPolicy.name.asc()).all()
+    from src.common.helpers import get_visible_app_policies
+    current_parent_id, current_household_ids = get_current_parent_and_household()
+    app_policies = get_visible_app_policies(current_parent_id, current_household_ids)
     linux_app_policies = [policy for policy in app_policies if policy.platform == AppPolicy.PLATFORM_LINUX]
     android_app_policies = [policy for policy in app_policies if policy.platform == AppPolicy.PLATFORM_ANDROID]
     assigned_policy_ids = {assignment.policy_id for assignment in user.app_policy_assignments}
@@ -698,7 +700,7 @@ def build_weekly_schedule_context():
 
 
 def build_weekly_schedule_user_context(user_id):
-    from src.common.helpers import check_parent_child_access
+    from src.common.helpers import check_parent_child_access, get_visible_app_policies
     check_parent_child_access(user_id)
 
     user = ManagedUser.query.get_or_404(user_id)
@@ -707,12 +709,13 @@ def build_weekly_schedule_user_context(user_id):
         db.session.add(schedule)
         db.session.commit()
 
+    parent_id, household_ids = get_current_parent_and_household()
     return {
         'template': 'weekly_schedule_single.html',
         'user': user,
         'blocklist_sources': _get_blocklist_sources(include_domains=False, enabled_only=True),
         'blocklist_sync_status': _build_user_blocklist_sync_status(user),
-        'app_policies': AppPolicy.query.order_by(AppPolicy.name.asc()).all(),
+        'app_policies': get_visible_app_policies(parent_id, household_ids),
         'assigned_policy_ids': {assignment.policy_id for assignment in user.app_policy_assignments},
     }
 
@@ -722,7 +725,8 @@ def build_admin_app_policies_context():
     from src.device.installed_apps import list_discovered_apps_for_platform
 
     parent_id, hh_ids = get_current_parent_and_household()
-    policies = AppPolicy.query.order_by(AppPolicy.name.asc()).all()
+    from src.common.helpers import get_visible_app_policies
+    policies = get_visible_app_policies(parent_id, hh_ids)
     
     users_query = ManagedUser.query
     if hh_ids:

@@ -243,7 +243,11 @@ def update_user_app_policies(user_id):
         flash_t('flash.auth.login_required', 'warning')
         return redirect(url_for('ui_auth.login'))
 
-    from src.common.helpers import check_parent_child_access, accessible_household_ids
+    from src.common.helpers import (
+        check_parent_child_access,
+        parent_can_manage_app_policy,
+        resolve_session_parent_id,
+    )
     check_parent_child_access(user_id, 'can_manage_policies')
 
     user = ManagedUser.query.get_or_404(user_id)
@@ -253,11 +257,11 @@ def update_user_app_policies(user_id):
         if raw_id.strip().isdigit()
     }
 
-    households = accessible_household_ids()
+    parent_id = resolve_session_parent_id()
     valid_policies = {
         policy.id: policy
         for policy in AppPolicy.query.filter(AppPolicy.id.in_(selected_ids)).all()
-        if households is None or policy.household_id in households
+        if parent_can_manage_app_policy(parent_id, policy.id)
     } if selected_ids else {}
 
     if selected_ids and len(valid_policies) != len(selected_ids):

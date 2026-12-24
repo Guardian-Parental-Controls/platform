@@ -251,12 +251,19 @@
             return;
         }
 
+        // Execute via a real script element so top-level function declarations attach
+        // to window (fragment templates rely on global handlers such as
+        // `approveRequest` and `unenrollDevice` referenced by inline attributes).
+        // The block wrapper keeps top-level const/let scoped per navigation so
+        // revisiting a page never throws "Identifier has already been declared".
+        const scriptEl = document.createElement('script');
+        scriptEl.textContent = `{\n${code}\n}`;
         try {
-            // Run in a fresh function scope on every navigation (avoids const redeclaration).
-            const runner = new Function(code);
-            runner();
+            document.body.appendChild(scriptEl);
         } catch (err) {
             console.error('GuardianSPA fragment script failed:', err);
+        } finally {
+            scriptEl.remove();
         }
     }
 
@@ -326,6 +333,7 @@
             document.title = parsed.title;
         }
 
+        const previousPath = currentPath;
         currentPath = path;
         updateSidebarActive(path);
 
@@ -335,7 +343,10 @@
         }
 
         if (options.pushState !== false) {
-            const hash = options.preserveHash === false ? '' : (window.location.hash || '');
+            const isSamePath = previousPath === path;
+            const hash = options.preserveHash === false
+                ? ''
+                : (options.preserveHash === true || isSamePath ? (window.location.hash || '') : '');
             history.pushState({ spaPath: path }, parsed.title || document.title, path + (options.search || window.location.search) + hash);
         }
 
@@ -466,7 +477,7 @@
     });
 
     captureNavDefaults();
-    history.replaceState({ spaPath: currentPath }, document.title, window.location.pathname + window.location.search);
+    history.replaceState({ spaPath: currentPath }, document.title, window.location.pathname + window.location.search + window.location.hash);
     updateSidebarActive(currentPath);
 
     const initialFragmentTemplate = document.getElementById('spa-initial-fragment');

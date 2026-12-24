@@ -69,7 +69,7 @@
                                 <i class="fas fa-edit me-1"></i> {{ t('pages.admin_users.edit_profile') }}
                             </a>
                             <form action="{{ url_for('delete_user', user_id=user.id) }}" method="POST"
-                                onsubmit="return confirm({{ t('pages.admin_users.delete_confirm', username=user.username)|tojson }})"
+                                data-confirm="{{ t('pages.admin_users.delete_confirm', username=user.username) }}"
                                 class="m-0">
 
                                 {{ csrf_field() }} <button type="submit"                                 class="btn btn-sm btn-outline-danger fw-bold px-3"><i
@@ -186,7 +186,7 @@
                                                 <form
                                                     action="{{ url_for('delete_mapping', user_id=user.id, mapping_id=mapping.id) }}"
                                                     method="POST"
-                                                    onsubmit="return confirm({{ t('pages.admin_users.revoke_mapping_confirm', username=mapping.display_linux_username)|tojson }})"
+                                                    data-confirm="{{ t('pages.admin_users.revoke_mapping_confirm', username=mapping.display_linux_username) }}"
                                                     class="m-0">
 
                                                     {{ csrf_field() }} <button type="submit"
