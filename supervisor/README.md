@@ -228,3 +228,21 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q server/tests/test_w
 The integration test runs the real Flask app over HTTP and verifies key
 registration, state reporting, launch/pause reconciliation and signed audit
 batch chain continuation end to end.
+
+## Signed policy cache and seccomp hardening
+
+- Every control-plane supervisor bootstrap/state response now carries an
+  Ed25519 `control_signature` (key id `cp-<fingerprint>`, per-instance private
+  key at `<instance>/control_signing_key.pem` mode `0600`; override with
+  `GUARDIAN_CONTROL_SIGNING_KEY_FILE`).
+- Configure `--control-trusted-keys` (or
+  `GUARDIAN_SUPERVISOR_CONTROL_TRUSTED_KEYS`) with a JSON map of trusted
+  control-plane key ids to base64 Ed25519 public keys. When configured, the
+  supervisor verifies the signature before accepting or caching a bootstrap
+  and verifies the cached bootstrap again while offline; tampered or unsigned
+  records are rejected. Without a trust file, offline cache verification is
+  disabled for legacy development setups and preflight reports a warning.
+- The workspace container run now passes `--security-opt=seccomp=default`
+  explicitly alongside `no-new-privileges`, rootless user namespace, read-only
+  rootfs, dropped capabilities and `--network=none`. Preflight reports
+  `podman_seccomp` and `control_policy_signature` checks.

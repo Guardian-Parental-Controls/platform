@@ -47,7 +47,7 @@ def _run(config, tmp_path, *, create=True, **overrides):
     kwargs = {
         'euid': 1000,
         'platform_name': 'linux',
-        'podman_probe': lambda path: {'rootless': True, 'version': '5.0.0'},
+        'podman_probe': lambda path: {'rootless': True, 'version': '5.0.0', 'seccomp_enabled': True},
         'cgroup_controllers': tmp_path / 'cgroup.controllers',
         'userns_clone': tmp_path / 'unprivileged_userns_clone',
         'max_user_namespaces': tmp_path / 'max_user_namespaces',

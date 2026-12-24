@@ -123,6 +123,7 @@ class PodmanRuntime:
             '--tmpfs', '/run:rw,nosuid,nodev,size=64m',
             '--cap-drop=ALL',
             '--security-opt=no-new-privileges',
+            '--security-opt=seccomp=default',
             '--pids-limit', str(PIDS_LIMIT),
             '--memory', f'{spec.memory_mb}m',
             '--memory-swap', f'{spec.memory_mb}m',

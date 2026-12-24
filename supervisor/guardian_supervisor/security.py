@@ -8,7 +8,9 @@ import json
 import os
 import re
 import secrets
+import stat
 from datetime import datetime, timezone
+from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -141,3 +143,36 @@ def verify_signature(public_key_b64_text: str, payload: bytes, signature_b64: st
         return True
     except (InvalidSignature, ValueError, SupervisorError):
         return False
+
+
+def load_control_trusted_keys(path):
+    """Load and validate control-plane bootstrap signing trust keys."""
+    key_path = Path(path)
+    try:
+        info = key_path.lstat()
+    except OSError as exc:
+        raise ConfigError('Control-plane trusted keys file could not be read.') from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ConfigError('Control-plane trusted keys file must be a regular file, not a symlink.')
+    if info.st_mode & 0o022:
+        raise ConfigError('Control-plane trusted keys file must not be writable by group or others.')
+    try:
+        raw = json.loads(key_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ConfigError('Control-plane trusted keys file is not valid JSON.') from exc
+    if not isinstance(raw, dict) or not raw:
+        raise ConfigError('Control-plane trusted keys file must map key ids to public keys.')
+    trusted = {}
+    for key_id, public_key in raw.items():
+        if not isinstance(key_id, str) or not KEY_ID_PATTERN.match(key_id):
+            raise ConfigError('Control-plane trusted key id has an invalid format.')
+        if not isinstance(public_key, str):
+            raise ConfigError('Control-plane trusted public key must be text.')
+        try:
+            decoded = base64.b64decode(public_key, validate=True)
+        except Exception as exc:
+            raise ConfigError('Control-plane trusted public key is not valid base64.') from exc
+        if len(decoded) != 32:
+            raise ConfigError('Control-plane trusted public key must be a raw 32-byte Ed25519 key.')
+        trusted[key_id] = base64.b64encode(decoded).decode('ascii')
+    return trusted

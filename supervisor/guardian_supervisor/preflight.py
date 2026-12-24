@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .config import SupervisorConfig
 from .errors import ConfigError, GatewayError, SupervisorError
+from .security import load_control_trusted_keys
 from .gateway import GatewayAdminClient
 from .images import ImageCatalogue
 
@@ -64,7 +65,11 @@ def _probe_podman(podman_path):
     if not isinstance(rootless, bool):
         raise RuntimeError('Podman host information did not report rootless mode.')
     version = (parsed.get('version') or {}).get('Version') or ''
-    return {'rootless': rootless, 'version': str(version)}
+    return {
+        'rootless': rootless,
+        'version': str(version),
+        'seccomp_enabled': security.get('seccompEnabled') if isinstance(security.get('seccompEnabled'), bool) else None,
+    }
 
 
 def _check_directory(label, path, *, private, euid):
@@ -125,6 +130,7 @@ def run_preflight(
         'Supervisor is running as a non-root user.' if euid != 0 else 'The supervisor refuses to run as root.',
     ))
 
+    podman = None
     try:
         podman = probe(config.podman_path)
         if not isinstance(podman, dict) or not isinstance(podman.get('rootless'), bool):
@@ -136,6 +142,13 @@ def run_preflight(
         ))
     except RuntimeError as exc:
         checks.append(_check('podman_rootless', False, str(exc)))
+
+    seccomp_enabled = podman.get('seccomp_enabled') if isinstance(podman, dict) else None
+    checks.append(_check(
+        'podman_seccomp', seccomp_enabled is True,
+        'Podman seccomp support is enabled.' if seccomp_enabled is True
+        else 'Podman seccomp support is not enabled or was not reported.',
+    ))
 
     controllers_path = CGROUP_V2_CONTROLLERS if cgroup_controllers is None else Path(cgroup_controllers)
     controllers = _read_sysctl(controllers_path)
@@ -184,6 +197,22 @@ def run_preflight(
         ))
     except (ConfigError, SupervisorError) as exc:
         checks.append(_check('signed_image_catalogue', False, str(exc)))
+
+    if config.control_trusted_keys_file is None:
+        checks.append(_check(
+            'control_policy_signature', True,
+            'No control-plane signing trust file is configured; signed local policy cache verification is disabled.',
+            status='warn',
+        ))
+    else:
+        try:
+            keys = load_control_trusted_keys(config.control_trusted_keys_file)
+            checks.append(_check(
+                'control_policy_signature', True,
+                f'Signed policy cache trust file loaded with {len(keys)} key(s).',
+            ))
+        except ConfigError as exc:
+            checks.append(_check('control_policy_signature', False, str(exc)))
 
     if config.gateway_admin_url:
         client = gateway_client or GatewayAdminClient(

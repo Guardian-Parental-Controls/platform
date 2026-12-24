@@ -111,6 +111,7 @@ class SupervisorConfig:
     workspaces_root: Path
     images_file: Path
     image_trusted_keys_file: Path | None = None
+    control_trusted_keys_file: Path | None = None
     podman_path: str = '/usr/bin/podman'
     poll_interval: float = DEFAULT_POLL_INTERVAL
     supervisor_id: str = ''
@@ -137,6 +138,12 @@ class SupervisorConfig:
         else:
             trusted_keys = _absolute_path(trusted_keys, 'image_trusted_keys_file')
         object.__setattr__(self, 'image_trusted_keys_file', trusted_keys)
+        if self.control_trusted_keys_file is not None:
+            object.__setattr__(
+                self,
+                'control_trusted_keys_file',
+                _absolute_path(self.control_trusted_keys_file, 'control_trusted_keys_file'),
+            )
         if not isinstance(self.podman_path, str) or not self.podman_path.startswith('/'):
             raise ConfigError('podman_path must be an absolute path.')
         try:
@@ -166,6 +173,7 @@ class SupervisorConfig:
     @classmethod
     def from_values(cls, *, server_url=None, workspace_public_id=None, token=None, token_file=None,
                     state_dir=None, workspaces_root=None, images_file=None, image_trusted_keys_file=None,
+                    control_trusted_keys_file=None,
                     gateway_admin_url=None, gateway_admin_token=None, gateway_admin_token_file=None,
                     env=None):
         env = os.environ if env is None else env
@@ -181,6 +189,7 @@ class SupervisorConfig:
         workspaces_root = workspaces_root or env.get('GUARDIAN_SUPERVISOR_WORKSPACES_ROOT')
         images_file = images_file or env.get('GUARDIAN_SUPERVISOR_IMAGES_FILE')
         image_trusted_keys_file = image_trusted_keys_file or env.get('GUARDIAN_SUPERVISOR_IMAGE_TRUSTED_KEYS')
+        control_trusted_keys_file = control_trusted_keys_file or env.get('GUARDIAN_SUPERVISOR_CONTROL_TRUSTED_KEYS')
         podman_path = env.get('GUARDIAN_SUPERVISOR_PODMAN', '/usr/bin/podman')
         if state_dir is None:
             state_dir = '~/.local/state/guardian-workspace-supervisor'
@@ -208,6 +217,7 @@ class SupervisorConfig:
             workspaces_root=workspaces_root,
             images_file=images_file,
             image_trusted_keys_file=image_trusted_keys_file,
+            control_trusted_keys_file=control_trusted_keys_file or None,
             podman_path=podman_path,
             poll_interval=poll_interval,
             supervisor_id=supervisor_id,

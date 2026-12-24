@@ -24,6 +24,7 @@ from .gateway import (
 )
 from .images import ImageCatalogue
 from .runtime import PodmanRuntime, WorkspaceSpec
+from .security import canonical_json, load_control_trusted_keys, verify_signature
 from .security import (
     isoformat_z,
     key_id_for,
@@ -98,6 +99,7 @@ class WorkspaceSupervisor:
         if gateway is None and getattr(config, 'gateway_admin_url', ''):
             gateway = GatewayAdminClient(config.gateway_admin_url, config.gateway_admin_token)
         self.gateway = gateway
+        self.control_trusted_keys = load_control_trusted_keys(config.control_trusted_keys_file) if config.control_trusted_keys_file else None
         self._clock = clock or time.monotonic
         self._sleep = sleeper or time.sleep
         self._key = None
@@ -143,6 +145,30 @@ class WorkspaceSupervisor:
         return self._key
 
     # -------------------------------------------------------------- boundary
+
+    def _verify_bootstrap_trust(self, bootstrap):
+        if self.control_trusted_keys is None:
+            return
+        if not isinstance(bootstrap, dict):
+            raise BoundaryError('Control-plane bootstrap is invalid.')
+        sig = bootstrap.get('control_signature')
+        if not isinstance(sig, dict):
+            raise BoundaryError('Control-plane bootstrap signature is missing or invalid.')
+        if sig.get('algorithm') != 'ed25519':
+            raise BoundaryError('Control-plane bootstrap signature is missing or invalid.')
+        key_id = sig.get('key_id')
+        if not isinstance(key_id, str) or key_id not in self.control_trusted_keys:
+            raise BoundaryError('Control-plane bootstrap signature is missing or invalid.')
+        trusted = self.control_trusted_keys[key_id]
+        public_key = sig.get('public_key')
+        if public_key is not None and public_key != trusted:
+            raise BoundaryError('Control-plane bootstrap signature is missing or invalid.')
+        signature = sig.get('signature')
+        if not isinstance(signature, str):
+            raise BoundaryError('Control-plane bootstrap signature is missing or invalid.')
+        payload = canonical_json({k: v for k, v in bootstrap.items() if k != 'control_signature'}).encode('utf-8')
+        if not verify_signature(trusted, payload, signature):
+            raise BoundaryError('Control-plane bootstrap signature is missing or invalid.')
 
     def validate_bootstrap(self, bootstrap):
         if not isinstance(bootstrap, dict):
@@ -1016,6 +1042,7 @@ class WorkspaceSupervisor:
             self.log.warning('Control plane unreachable; using cached workspace policy offline')
         else:
             self._offline = False
+        self._verify_bootstrap_trust(bootstrap)
         self.validate_bootstrap(bootstrap)
         if not self._offline:
             self.store.cache_bootstrap(bootstrap)

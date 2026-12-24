@@ -126,6 +126,7 @@ def test_podman_runtime_builds_fixed_hardened_arguments(tmp_path):
     assert '--network=none' in args
     assert '--cap-drop=ALL' in args
     assert '--security-opt=no-new-privileges' in args
+    assert '--security-opt=seccomp=default' in args
     assert '--privileged' not in args
     assert '--device' not in args
     assert '--volume' in args and '--volume' in args[args.index('--volume') + 1:]

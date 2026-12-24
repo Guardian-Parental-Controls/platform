@@ -632,3 +632,12 @@ The supply-chain components now provide the protocol, verification and packaging
 - operational deployment of a live Guardian-signed TUF feed, clamd/YARA services, Debian OpenPGP Release verification and RPM/dnf support;
 - building an actual curated desktop guest image from real verified pinned bases/packages, then orchestrating the desktop/RFB session and a VM/KVM security-lab runtime;
 - Windows supervisor/runtime (Hyper-V or hardened WSL2) and host deployment packaging.
+
+## Supervisor hardening and pilot/assurance groundwork
+
+- **Signed policy cache:** control-plane bootstrap responses are Ed25519 signed with a per-instance key (`server/src/workspaces/control_signing.py`); the supervisor can be configured with a trusted key map and verifies live and offline-cached bootstraps, rejecting tampering. Without a trust file, cache verification remains disabled with a preflight warning for development setups.
+- **Seccomp and preflight:** workspace containers explicitly request Podman's default seccomp profile (`--security-opt=seccomp=default`); preflight checks host seccomp support and control-plane trust-key validity.
+- **Operations and pilot groundwork:** `docs/guardian-workspaces-operations.md` documents deployment, backup/restore, upgrade/rollback, incident and support procedures; `docs/guardian-workspaces-pilot.md` defines staged pilot gates, consent/privacy, metrics, stop conditions and escalation.
+- **Release check:** `server/scripts/workspace_release_check.py` verifies boundary-invariant agreement between server and supervisor, migration head, fixed runtime flags, required component surfaces, py_compile and translation presence, with optional full component/workspace pytest execution.
+
+These are groundwork for pilot and assurance; they do not substitute for an independent security review, dedicated per-workspace identities, host-level network enforcement, VM isolation, or Windows support.
