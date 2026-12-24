@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .config import ViewerConfig
+from .config import DISPLAY_PORT_ENV, ViewerConfig
 from .errors import ViewerConfigError
 from .server import ViewerServer
 
@@ -21,6 +21,18 @@ def build_parser():
     parser.add_argument('--bind', default='127.0.0.1', help='Loopback bind address (default 127.0.0.1; ::1 also allowed)')
     parser.add_argument('--port', type=int, default=5180, help='Loopback port (default 5180; 0 chooses a free port)')
     parser.add_argument('--timeout', type=float, default=15.0, help='Upstream timeout in seconds (1-120)')
+    parser.add_argument(
+        '--display-port',
+        type=int,
+        default=None,
+        help=f'Loopback TCP port (1-65535) of the workspace RFB/VNC display endpoint; may also be set with {DISPLAY_PORT_ENV}',
+    )
+    parser.add_argument(
+        '--display-idle-timeout',
+        type=float,
+        default=None,
+        help='Close idle display connections after this many seconds (default 300)',
+    )
     return parser
 
 
@@ -34,6 +46,8 @@ def main(argv=None):
             bind=args.bind,
             port=args.port,
             timeout=args.timeout,
+            display_port=args.display_port,
+            display_idle_timeout_seconds=args.display_idle_timeout,
         )
         server = ViewerServer(config)
     except ViewerConfigError as exc:

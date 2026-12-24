@@ -112,3 +112,64 @@ def test_client_404_passes_status():
         make_client(FakeOpener(error)).get_review('99')
     assert captured.value.status_code == 404
     assert captured.value.upstream_code == 'review_not_found'
+
+
+def test_client_activate_display_session_contract():
+    session = {
+        'session_id': 'ds_1',
+        'workspace_id': WS,
+        'status': 'active',
+        'expires_at': '2026-12-24T00:00:00+00:00',
+        'display_protocol': 'rfb',
+        'transport': 'rfb-websocket',
+        'notice': 'Ready',
+    }
+    opener = FakeOpener(FakeResponse(200, {'success': True, 'session': session}))
+    client = make_client(opener)
+    assert client.activate_display_session('gws_dsp_token123') == session
+    request, timeout = opener.calls[0]
+    assert timeout == 6
+    assert request.get_method() == 'POST'
+    assert request.full_url == (
+        f'http://127.0.0.1:5000/api/workspaces/supervisor/{WS}/display-sessions/activate'
+    )
+    assert request.get_header('Authorization') == 'Bearer gws_sup_secret'
+    assert request.get_header('Content-type') == 'application/json'
+    assert json.loads(request.data.decode()) == {'token': 'gws_dsp_token123'}
+
+
+@pytest.mark.parametrize('status', [401, 403, 409])
+def test_client_activate_display_maps_rejections_without_leaking_upstream(status):
+    body = io.BytesIO(json.dumps({
+        'success': False,
+        'code': 'upstream_secret_code',
+        'message': 'upstream secret details gws_sup_secret',
+    }).encode())
+    error = urllib.error.HTTPError('http://x', status, 'Rejected', {}, body)
+    client = make_client(FakeOpener(error))
+    with pytest.raises(ViewerApiError) as captured:
+        client.activate_display_session('gws_dsp_token123')
+    assert captured.value.status_code == 409
+    assert captured.value.code == 'display_token_rejected'
+    assert 'upstream' not in str(captured.value)
+    assert 'gws_sup_secret' not in str(captured.value)
+
+
+@pytest.mark.parametrize('token', ['', 'bad', 'gws_dsp_', 'gws_dsp_has space', None, 3])
+def test_client_activate_display_validates_token_before_network(token):
+    opener = FakeOpener(FakeResponse(200, {'success': True, 'session': {}}))
+    client = make_client(opener)
+    with pytest.raises(ViewerApiError) as captured:
+        client.activate_display_session(token)
+    assert captured.value.status_code == 400
+    assert captured.value.code == 'invalid_display_token'
+    assert opener.calls == []
+
+
+def test_client_activate_display_requires_session_object():
+    opener = FakeOpener(FakeResponse(200, {'success': True, 'session': 'nope'}))
+    client = make_client(opener)
+    with pytest.raises(ViewerApiError) as captured:
+        client.activate_display_session('gws_dsp_token123')
+    assert captured.value.status_code == 502
+    assert captured.value.code == 'viewer_upstream_invalid_response'

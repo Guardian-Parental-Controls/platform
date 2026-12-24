@@ -21,6 +21,30 @@
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
     <main id="main">
+        <section aria-labelledby="display-heading" id="display-section">
+            <div class="section-head">
+                <h2 id="display-heading">Workspace display</h2>
+                <span class="hint">Connect to the desktop running inside this workspace, when one is set up</span>
+            </div>
+            <div class="card display-card">
+                <div class="display-actions">
+                    <button type="button" id="display-start" class="button">Start display</button>
+                    <button type="button" id="display-connect" class="button quiet" hidden>Connect display</button>
+                    <button type="button" id="display-stop" class="button quiet" hidden>Stop display</button>
+                </div>
+                <details class="display-token-box">
+                    <summary>Have a display token?</summary>
+                    <div class="note-form">
+                        <input id="display-token-input" type="text" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste a gws_dsp_... display token" aria-label="Display token">
+                        <button type="button" id="display-token-use" class="button">Use display token</button>
+                    </div>
+                </details>
+                <p id="display-status" class="display-status note" role="status" aria-live="polite">Start a display session to connect to this workspace desktop.</p>
+                <canvas id="display-canvas" class="display-canvas" width="1024" height="768" tabindex="0" aria-label="Workspace desktop display" hidden></canvas>
+                <p class="note">The display stays on this computer&rsquo;s loopback connection. Clipboard sharing and file transfer are not included.</p>
+            </div>
+        </section>
+
         <section aria-labelledby="reviews-heading">
             <div class="section-head">
                 <h2 id="reviews-heading">Outward actions</h2>

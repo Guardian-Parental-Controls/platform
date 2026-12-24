@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from .config import WORKSPACE_PATTERN
 from .errors import ViewerApiError, ViewerConfigError
+
+DISPLAY_TOKEN_PATTERN = re.compile(r'^gws_dsp_[A-Za-z0-9_-]{1,504}$')
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -39,7 +42,7 @@ class SupervisorClient:
         ref = urllib.parse.quote(self.workspace_public_id, safe='')
         return f'{self.server_url}/api/workspaces/supervisor/{ref}{suffix}'
 
-    def _request(self, method, suffix, payload=None):
+    def _request(self, method, suffix, payload=None, *, map_display_errors=False):
         data = None
         headers = {
             'Accept': 'application/json',
@@ -60,6 +63,12 @@ class SupervisorClient:
                 body = response.read().decode('utf-8')
         except urllib.error.HTTPError as exc:
             status = exc.code
+            if map_display_errors and status in {401, 403, 409}:
+                raise ViewerApiError(
+                    'The display session token is invalid, expired, or already used.',
+                    status=409,
+                    code='display_token_rejected',
+                ) from exc
             try:
                 raw = exc.read().decode('utf-8')
                 parsed = json.loads(raw)
@@ -104,3 +113,21 @@ class SupervisorClient:
 
     def get_audit(self, limit=50):
         return self._request('GET', f'/audit?limit={int(limit)}')
+
+    def activate_display_session(self, token):
+        if not isinstance(token, str) or not DISPLAY_TOKEN_PATTERN.match(token):
+            raise ViewerApiError('The display session token is invalid.', status=400, code='invalid_display_token')
+        payload = self._request(
+            'POST',
+            '/display-sessions/activate',
+            {'token': token},
+            map_display_errors=True,
+        )
+        session = payload.get('session')
+        if not isinstance(session, dict):
+            raise ViewerApiError(
+                'The local workspace service returned an invalid display session.',
+                status=502,
+                code='viewer_upstream_invalid_response',
+            )
+        return session

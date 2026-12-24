@@ -14,6 +14,9 @@ from .errors import ViewerConfigError
 WORKSPACE_PATTERN = re.compile(r'^ws_[A-Za-z0-9_-]{4,48}$')
 TOKEN_PREFIX = 'gws_sup_'
 ALLOWED_BINDS = {'127.0.0.1', '::1'}
+DISPLAY_PORT_ENV = 'GUARDIAN_VIEWER_DISPLAY_PORT'
+DISPLAY_IDLE_TIMEOUT_ENV = 'GUARDIAN_VIEWER_DISPLAY_IDLE_TIMEOUT_SECONDS'
+DEFAULT_DISPLAY_IDLE_TIMEOUT = 300.0
 
 
 def _server_url(value):
@@ -58,6 +61,8 @@ class ViewerConfig:
     bind: str = '127.0.0.1'
     port: int = 5180
     timeout: float = 15.0
+    display_port: int | None = None
+    display_idle_timeout_seconds: float = DEFAULT_DISPLAY_IDLE_TIMEOUT
 
     def __post_init__(self):
         object.__setattr__(self, 'supervisor_url', _server_url(self.supervisor_url))
@@ -73,9 +78,49 @@ class ViewerConfig:
             raise ViewerConfigError('Viewer port must be between 0 and 65535.')
         if not isinstance(self.timeout, (int, float)) or isinstance(self.timeout, bool) or not (1 <= self.timeout <= 120):
             raise ViewerConfigError('Viewer upstream timeout must be between 1 and 120 seconds.')
+        if self.display_port is not None:
+            if (
+                isinstance(self.display_port, bool)
+                or not isinstance(self.display_port, int)
+                or not (1 <= self.display_port <= 65535)
+            ):
+                raise ViewerConfigError('Display port must be between 1 and 65535.')
+        if (
+            isinstance(self.display_idle_timeout_seconds, bool)
+            or not isinstance(self.display_idle_timeout_seconds, (int, float))
+            or not (0 < self.display_idle_timeout_seconds <= 86400)
+        ):
+            raise ViewerConfigError('Display idle timeout must be greater than 0 and at most 86400 seconds.')
 
     @classmethod
-    def from_values(cls, *, supervisor_url, workspace, token_file, bind='127.0.0.1', port=5180, timeout=15.0):
+    def from_values(
+        cls,
+        *,
+        supervisor_url,
+        workspace,
+        token_file,
+        bind='127.0.0.1',
+        port=5180,
+        timeout=15.0,
+        display_port=None,
+        display_idle_timeout_seconds=None,
+    ):
+        if display_port is None:
+            raw_port = os.environ.get(DISPLAY_PORT_ENV, '').strip()
+            if raw_port:
+                try:
+                    display_port = int(raw_port)
+                except ValueError as exc:
+                    raise ViewerConfigError(f'{DISPLAY_PORT_ENV} must be a whole port number.') from exc
+        if display_idle_timeout_seconds is None:
+            raw_idle = os.environ.get(DISPLAY_IDLE_TIMEOUT_ENV, '').strip()
+            if raw_idle:
+                try:
+                    display_idle_timeout_seconds = float(raw_idle)
+                except ValueError as exc:
+                    raise ViewerConfigError(f'{DISPLAY_IDLE_TIMEOUT_ENV} must be a number of seconds.') from exc
+            else:
+                display_idle_timeout_seconds = DEFAULT_DISPLAY_IDLE_TIMEOUT
         return cls(
             supervisor_url=supervisor_url,
             workspace_public_id=workspace,
@@ -83,4 +128,6 @@ class ViewerConfig:
             bind=bind,
             port=port,
             timeout=timeout,
+            display_port=display_port,
+            display_idle_timeout_seconds=display_idle_timeout_seconds,
         )

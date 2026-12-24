@@ -119,6 +119,87 @@ def test_config_rejects_credentials_and_query(token_file):
         )
 
 
+def test_display_port_defaults_validation_and_env(token_file, monkeypatch):
+    monkeypatch.delenv('GUARDIAN_VIEWER_DISPLAY_PORT', raising=False)
+    monkeypatch.delenv('GUARDIAN_VIEWER_DISPLAY_IDLE_TIMEOUT_SECONDS', raising=False)
+    config = ViewerConfig.from_values(
+        supervisor_url='http://127.0.0.1:5000',
+        workspace='ws_abcdefghijklmnop',
+        token_file=token_file,
+    )
+    assert config.display_port is None
+    assert config.display_idle_timeout_seconds == 300.0
+
+    monkeypatch.setenv('GUARDIAN_VIEWER_DISPLAY_PORT', '5901')
+    config = ViewerConfig.from_values(
+        supervisor_url='http://127.0.0.1:5000',
+        workspace='ws_abcdefghijklmnop',
+        token_file=token_file,
+    )
+    assert config.display_port == 5901
+
+    monkeypatch.setenv('GUARDIAN_VIEWER_DISPLAY_IDLE_TIMEOUT_SECONDS', '12.5')
+    config = ViewerConfig.from_values(
+        supervisor_url='http://127.0.0.1:5000',
+        workspace='ws_abcdefghijklmnop',
+        token_file=token_file,
+    )
+    assert config.display_idle_timeout_seconds == 12.5
+
+    # An explicit CLI value wins over an invalid environment value.
+    monkeypatch.setenv('GUARDIAN_VIEWER_DISPLAY_PORT', 'not-a-port')
+    config = ViewerConfig.from_values(
+        supervisor_url='http://127.0.0.1:5000',
+        workspace='ws_abcdefghijklmnop',
+        token_file=token_file,
+        display_port=5902,
+    )
+    assert config.display_port == 5902
+    with pytest.raises(ViewerConfigError):
+        ViewerConfig.from_values(
+            supervisor_url='http://127.0.0.1:5000',
+            workspace='ws_abcdefghijklmnop',
+            token_file=token_file,
+        )
+
+
+@pytest.mark.parametrize('display_port', [-1, 0, 65536, True, '5900'])
+def test_config_rejects_invalid_display_port(token_file, monkeypatch, display_port):
+    monkeypatch.delenv('GUARDIAN_VIEWER_DISPLAY_PORT', raising=False)
+    with pytest.raises(ViewerConfigError):
+        ViewerConfig.from_values(
+            supervisor_url='http://127.0.0.1:5000',
+            workspace='ws_abcdefghijklmnop',
+            token_file=token_file,
+            display_port=display_port,
+        )
+
+
+@pytest.mark.parametrize('idle', [0, -1, 86401, True, '300'])
+def test_config_rejects_invalid_display_idle_timeout(token_file, idle):
+    with pytest.raises(ViewerConfigError):
+        ViewerConfig.from_values(
+            supervisor_url='http://127.0.0.1:5000',
+            workspace='ws_abcdefghijklmnop',
+            token_file=token_file,
+            display_idle_timeout_seconds=idle,
+        )
+
+
+def test_cli_parser_has_display_flags():
+    from guardian_viewer.cli import build_parser
+
+    args = build_parser().parse_args([
+        '--supervisor-url', 'http://127.0.0.1:5000',
+        '--workspace', 'ws_abcdefghijklmnop',
+        '--token-file', '/tmp/token',
+        '--display-port', '5900',
+        '--display-idle-timeout', '45',
+    ])
+    assert args.display_port == 5900
+    assert args.display_idle_timeout == 45
+
+
 def test_default_opener_disables_proxies_and_redirects(token_file):
     from guardian_viewer.client import SupervisorClient, _NoRedirect
 
