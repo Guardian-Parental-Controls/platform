@@ -16,6 +16,11 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .analyzers import (
+    AgeProfileError,
+    normalize_age_profile,
+    run_analyzers,
+)
 from .contextual import (
     ContextualExplainer,
     DISCLAIMER,
@@ -41,7 +46,7 @@ from .snapshot import (
 )
 
 ANALYZER_NAME = "guardian-review-runner"
-ANALYZER_VERSION = "0.1.0"
+ANALYZER_VERSION = "0.2.0"
 
 DEFAULT_TIMEOUT_SECONDS = 15.0
 MIN_TIMEOUT_SECONDS = 5.0
@@ -54,7 +59,15 @@ MAX_NETWORK_INDICATORS = 12
 
 ALLOWED_INTERPRETERS = frozenset({"python3"})
 ALLOWED_PAYLOAD_KEYS = frozenset(
-    {"files", "source_dir", "command", "timeout", "limits", "static_findings"}
+    {
+        "files",
+        "source_dir",
+        "command",
+        "timeout",
+        "limits",
+        "static_findings",
+        "age_profile",
+    }
 )
 ALLOWED_LIMIT_KEYS = frozenset({"max_files", "max_file_bytes", "max_total_bytes"})
 
@@ -297,6 +310,11 @@ def _validate_payload(
                 raise ValidationError(f"static_findings[{index}] must be an object")
         static_findings = raw_findings
 
+    try:
+        age_profile = normalize_age_profile(payload.get("age_profile"))
+    except AgeProfileError as exc:
+        raise ValidationError(str(exc)) from exc
+
     return {
         "mode": "files" if files is not None else "source_dir",
         "files": files,
@@ -305,6 +323,7 @@ def _validate_payload(
         "timeout": timeout,
         "limits": limits,
         "static_findings": static_findings,
+        "age_profile": age_profile,
     }
 
 
@@ -367,6 +386,7 @@ def _build_observations(
     output_diff: dict[str, list[dict[str, Any]]],
     diff_errors: list[str],
     timeout_seconds: float,
+    analyzer_findings: Iterable[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     obs = _ObservationBuilder()
     obs.add(
@@ -474,6 +494,28 @@ def _build_observations(
             "the disposable workspace may contain unsupported files.",
             [{"source": "filesystem_diff", "line": None, "excerpt": _line_excerpt(error)}],
         )
+
+    for finding in analyzer_findings or ():
+        if not isinstance(finding, Mapping):
+            continue
+        kind = str(finding.get("kind") or "analyzer_indicator")[:60]
+        severity = str(finding.get("severity") or "info")[:40]
+        message = str(finding.get("message") or "Analyzer recorded an observation.")[:1000]
+        raw_evidence = finding.get("evidence")
+        evidence: list[dict[str, Any]] = []
+        if isinstance(raw_evidence, Iterable) and not isinstance(raw_evidence, (str, bytes)):
+            for entry in list(raw_evidence)[:8]:
+                if not isinstance(entry, Mapping):
+                    continue
+                line = entry.get("line")
+                evidence.append(
+                    {
+                        "source": str(entry.get("source") or "analyzer")[:60],
+                        "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
+                        "excerpt": _line_excerpt(str(entry.get("excerpt") or "")),
+                    }
+                )
+        obs.add(kind, severity, message, evidence)
     return obs.build()
 
 
@@ -569,12 +611,21 @@ def run_analysis(
                 assert after_output is not None
                 output_diff = diff_manifests(before_output, after_output)
 
+            analyzer_findings = run_analyzers(
+                runtime_result=runtime_result,
+                workspace_diff=workspace_diff,
+                output_diff=output_diff,
+                source_manifest=before_workspace,
+                project_files=source_texts,
+                age_profile=request["age_profile"],
+            )
             observations = _build_observations(
                 runtime_result,
                 workspace_diff,
                 output_diff,
                 diff_errors,
                 request["timeout"],
+                analyzer_findings,
             )
 
         contextual = explainer.explain(
@@ -586,6 +637,16 @@ def run_analysis(
         shutil.rmtree(staging_root, ignore_errors=True)
 
     runtime_kind = getattr(runtime_result, "runtime_kind", RUNTIME_KIND)
+    isolation_kind = (
+        getattr(runtime_result, "isolation_kind", None)
+        or getattr(runtime, "isolation_kind", None)
+        or "os_level_rootless_container_prototype_not_vm"
+    )
+    network_mode = (
+        getattr(runtime_result, "network_mode", None)
+        or getattr(runtime, "network_mode", None)
+        or "disabled_by_construction"
+    )
     return {
         "analyzer": {
             "name": ANALYZER_NAME,
@@ -600,6 +661,7 @@ def run_analysis(
         "duration_ms": runtime_result.duration_ms,
         "command": list(request["command"]),
         "timeout_seconds": request["timeout"],
+        "age_profile": request["age_profile"],
         "stdout": runtime_result.stdout,
         "stderr": runtime_result.stderr,
         "stdout_truncated": runtime_result.stdout_truncated,
@@ -618,8 +680,9 @@ def run_analysis(
         "metadata": {
             "runtime_kind": runtime_kind,
             "container_name": getattr(runtime_result, "container_name", ""),
-            "network": "disabled_by_construction",
+            "network": network_mode,
             "host_execution": False,
-            "isolation": "os_level_rootless_container_prototype_not_vm",
+            "isolation": isolation_kind,
+            "age_profile": request["age_profile"],
         },
     }

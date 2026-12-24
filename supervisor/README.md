@@ -22,11 +22,17 @@ It cannot send commands, environment variables, mounts or image URLs.
   blocks automatic relaunch until the parent changes the desired revision.
 - Runs rootless Podman with `--pull=never`, a pinned local image ID, read-only
   root filesystem, tmpfs `/tmp` and `/run`, all capabilities dropped,
-  `no-new-privileges`, PID/memory/CPU limits and `--network=none` (or
-  `--network=ns:/proc/<pid>/ns/net` only when the optional network enforcer
-  supplies a verified workspace namespace). Only the private `project` and
-  `env` directories are bind-mounted, with the private `:rw,Z` SELinux relabel
-  option so rootless containers can access them on enforcing SELinux hosts.
+  `no-new-privileges`, seccomp, PID/memory/CPU limits and `--network=none`.
+  When the optional network enforcer supplies a verified workspace namespace,
+  `PodmanRuntime` launches a fixed wrapper instead of passing
+  `--network=ns:...` directly to rootless Podman: it runs
+  `nsenter --target <pid> --user --net --preserve-credentials` followed by
+  `unshare --mount --propagation private` and then Podman with
+  `--network=host` **inside that enforced namespace**. Wrapper tools,
+  environment and argv are fixed; failures fail closed with no host-network
+  fallback. Only the private `project` and `env` directories are bind-mounted,
+  with the private `:rw,Z` SELinux relabel option so rootless containers can
+  access them on enforcing SELinux hosts.
 - Selects the runtime from the declared workspace profile: `starter` continues
   on rootless Podman plus the signed container image catalogue, while
   `security-lab` (profile metadata `runtime=kvm-vm`, `requires_vm=true`) uses
@@ -39,6 +45,13 @@ It cannot send commands, environment variables, mounts or image URLs.
 - Optionally enforces per-workspace gateway-only networking for rootless
   container profiles with `guardian_net_enforce` (user+network namespace,
   default-deny nftables rules, pasta gateway). Disabled by default.
+- Optionally integrates `guardian_host_guard` (disabled by default) to reserve
+  a per-workspace subordinate UID/GID range from `/etc/subuid` and
+  `/etc/subgid`, start a bounded systemd user scope or delegated cgroup v2
+  subtree derived from policy CPU/memory/PIDs/session limits, and attach the
+  launched container or VM process PID. Failures to prepare or attach fail
+  closed and clean up the runtime; identity and scope state is released on
+  stop, reset, delete, display limits, gateway-failure stop and crash recovery.
 - Creates bounded, symlink-safe project snapshots on stop, limit expiry and
   pre-reset; detects an unclean previous service exit on startup, stops any
   running container, restores a missing project from the latest snapshot where
@@ -85,23 +98,107 @@ Do **not** overstate what these additions provide:
   provenance/checksum constraints only; the qcow2 magic and pinned sha256 are
   checked by the VM runtime before boot, but there is no independent image
   signature or registry provenance check.
-- **Rootless Podman namespace limitation (tested on this host).** `guardian_net_enforce`'s
-  `--network=ns:/proc/<holder_pid>/ns/net` wiring is implemented and validated
-  against fake runtimes, but rootless Podman 6.2.1 on the development host
-  failed to open a sibling user+network namespace path with `permission denied`
-  (`faccessat /proc/<pid>/ns/net`). A runtime-side wrapper/`nsenter` launch
-  approach is not implemented because running Podman itself inside the
-  workspace user+net namespace has not been verified end-to-end here. The
-  supervisor detects that Podman join failure and fails closed with an explicit
-  error; it never falls back to host networking. `--network=none` remains safer
-  until a capable runtime join is verified on the target host, so do not claim
-  enforced containment merely from enabling this flag.
+- **Rootless Podman network namespace workaround (tested on this host).**
+  Passing `--network=ns:/proc/<holder_pid>/ns/net` directly to rootless Podman
+  6.2.1 failed with `faccessat /proc/<pid>/ns/net: permission denied` because
+  rootless Podman re-executes in its own user namespace and cannot open a
+  sibling user namespace path. The supervisor instead starts a fixed
+  `nsenter --target <pid> --user --net --preserve-credentials` +
+  `unshare --mount --propagation private` wrapper and runs Podman with
+  `--network=host` inside the holder's enforced netns. The holder maps
+  subordinate UIDs/GIDs (`unshare --map-auto`) so rootless `--userns=keep-id`
+  works; the wrapper sets Podman's internal rootless re-exec environment, uses
+  a private `XDG_RUNTIME_DIR`/`TMPDIR` under the supervisor state directory,
+  and translates the default seccomp token to the installed default profile
+  path for Podman 6.2.1. All fixed isolation flags and bind mounts remain
+  intact. Any wrapper/tool/Podman failure fails closed with an explicit error
+  and never falls back to host networking. Real-host tests verified the
+  container process shares the holder netns, allowed gateway traffic succeeds,
+  non-allowed and external traffic is dropped, and host-side
+  status/pause/unpause/stop/remove work. This relies on Podman's internal
+  rootless environment variables; a future Podman change that breaks that
+  contract will fail closed rather than silently use host networking. Host-side
+  `podman exec` is not used by the supervisor and was not reliable in local
+  testing; container probes are run as the container's main command.
 - **Network enforcement scope.** It enforces traffic only for processes inside
   the managed namespace; IPv4 only with default-deny nftables rules, DNS only
   to the gateway/configured IPv4 resolvers, TCP only to configured gateway
   ports, and no LAN/metadata allowance. The gateway listeners must be reachable
   via pasta's loopback mapping. It does not supply seccomp, cgroups or systemd
   units itself.
+
+## Optional host identity and kernel cgroup guard (`guardian_host_guard`)
+
+Disabled by default so existing behavior is unchanged. Enable with
+`--host-guard`, optionally `--host-guard-state-dir PATH` (default
+`state_dir/host_guard`), `--host-guard-range-size N` (default `65536`,
+validated `1..4294967295`; choose a smaller size such as `4096` when the host
+subuid block must be shared by multiple workspaces), and
+`--host-guard-cgroup-backend auto|systemd|cgroup` (default `auto`). Matching
+environment variables are `GUARDIAN_SUPERVISOR_HOST_GUARD`,
+`GUARDIAN_SUPERVISOR_HOST_GUARD_STATE_DIR`,
+`GUARDIAN_SUPERVISOR_HOST_GUARD_RANGE_SIZE` and
+`GUARDIAN_SUPERVISOR_HOST_GUARD_CGROUP_BACKEND`.
+
+When enabled, each launch calls `HostGuard.prepare(public_id, policy,
+range_size=...)` before `runtime.launch`, deriving limits from the bootstrap
+policy quotas: `cpu_cores`, `memory_mb`, fixed `pids=256` and
+`session_minutes` converted to `RuntimeMaxSec` seconds. The state directory
+must be private (mode `0700`, owned by the service user, not a symlink) and
+must not overlap `workspaces_root`. After launch the supervisor reads the
+container init PID (`podman inspect --format '{{.State.Pid}}'`) or the verified
+VM PID and attaches it to the workspace scope with `HostGuard.attach`. If
+preparing the identity/scope, launching, or attaching the process PID fails,
+the workspace process is stopped/removed, guard state and network namespace
+state are cleaned up, the failure is audited, and the supervisor reports an
+error instead of falling back to an unguarded launch. Stop, reset, delete,
+session/storage limit stops, gateway-failure stops and crash recovery release
+the scope and matching identity; cleanup is idempotent. A new launch or parent
+revision may allocate a fresh range/scope.
+
+If the systemd scope timer expires (or the scope/cgroup otherwise becomes
+inactive while a guard record exists), the next reconciliation stops any
+surviving runtime process, snapshots/stops the workspace, sets the same local
+restart block as other limits, and reports stopped with an explicit Host guard
+detail. It does not auto-relaunch in a loop; a new desired revision or explicit
+launch is required. The direct `cgroup` backend enforces CPU/memory/swap/PIDs
+only and reports `timer_enforced: false`; the supervisor's polling session
+limit still applies.
+
+`_resources()['host_guard']` reports honest status fields: `enabled`,
+`status`, `host_user`, allocated `subuid_*`/`subgid_*` range, configured and
+resolved `backend`, systemd `unit` or cgroup path, `scope_active`,
+`timer_enforced`, `limits`, and `runtime_uidmap_applied: false`.
+
+Honest limits and what is **not** provided:
+
+- **Rootless host identity is unchanged.** `guardian_host_guard` reserves
+  subordinate UID/GID ranges authorized by `/etc/subuid`/`/etc/subgid` for the
+  existing host user via `newuidmap`/`newgidmap`; it does not create a Linux
+  account, give the workspace a separate host login identity, or raise the
+  host process above the unprivileged supervisor user. No idmapped mounts are
+  implemented, so bind-mounted `project`/`env` files remain owned by the host
+  user.
+- **Podman/VM user namespace mapping is not applied.** The supervisor leaves
+  `--userns=keep-id` and the fixed network wrapper argv unchanged; it does not
+  pass `--uidmap`/`--gidmap`, so the allocated subuid/subgid range is reserved
+  and reported but not mapped into the container user namespace. Reporting
+  this as full dedicated kernel identity would be false.
+- **Cgroup attachment scope.** The supervisor attaches the verified container
+  init PID (or verified QEMU PID) and relies on cgroup inheritance for its
+  children. It does not independently enumerate/attach conmon or every
+  pre-existing descendant, and rootless Podman's own cgroup manager may manage
+  sibling scopes; Podman-under-systemd-unit nesting was not verified end-to-end
+  on this host. Limits apply to processes actually present in the workspace
+  scope; failure to attach fails closed.
+- **Backend availability.** The configured backend must be usable when
+  enabled: `systemd` requires `systemd-run`/`systemctl --user`; `cgroup`
+  requires a user-owned writable delegated cgroup v2 subtree exposing
+  `cpu`, `memory` and `pids`; `auto` tries systemd then delegated cgroup and
+  fails closed if neither is available. Preflight checks private state
+  directory usability, subordinate ID availability for the configured range
+  size, and backend capability when enabled; disabled preflight reports a
+  warning only.
 
 ## Scheduled snapshots and parent-triggered backup/restore
 
@@ -151,15 +248,20 @@ schedule only advances when the supervisor is running and polling.
 
 Do **not** describe this as complete isolation or as making a workspace "safe".
 
-- Workspaces still share the supervisor's host UID. Per-workspace dedicated
-  host identities are not implemented yet.
+- Workspaces still share the supervisor's host UID and host process user.
+  Optional `guardian_host_guard` reserves per-workspace subordinate UID/GID
+  ranges and enforces cgroup/systemd CPU/memory/PID/timer bounds, but it does
+  not create per-workspace host accounts and does not yet apply Podman
+  `--uidmap`/`--gidmap` or idmapped mounts; bind-mounted host files remain
+  owned by the supervisor user.
 - Container profiles default to no network (`--network=none`). Optional
-  `guardian_net_enforce` wiring can supply a rootless gateway-only namespace,
-  but the rootless Podman namespace-join limitation documented above means the
-  tested host still fails closed on join rather than gaining gateway access.
-  `network_runtime_label` reports `gateway-configured` when a gateway admin is
-  configured without enforcement; `_resources()` reports `gateway-enforced`
-  only while a verified workspace namespace is active, and `none` for VMs.
+  `guardian_net_enforce` wiring supplies a rootless gateway-only namespace
+  through the tested `nsenter`/`unshare` wrapper. `network_runtime_label`
+  reports `gateway-configured` when a gateway admin is configured without
+  enforcement; `_resources()` reports `gateway-enforced` only while a verified
+  workspace namespace is active, and `none` for VMs. Network enforcement still
+  requires subordinate UID/GID mappings for the service user and the host
+  wrapper tools; without them launch fails closed.
 - Gateway policy sync preserves existing gateway `package_mirrors`; the
   supervisor does not provision mirrors or wire package clients to them yet.
 - The local image catalogue is verified as an Ed25519-signed manifest against
@@ -167,10 +269,12 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
   images use a separate signed manifest (`profile@version -> base_image_path +
   sha256`). Signature verification of the image blobs/registry provenance
   itself remains a build pipeline gate, not a supervisor responsibility.
-- Disk usage and session time are checked on each supervisor polling cycle,
-  not by a kernel quota or timer. Scheduled snapshots are also tick-based on
-  that poll and remain local-only; off-device encrypted backup and user-facing
-  export are not implemented yet.
+- Disk usage and session time are checked on each supervisor polling cycle by
+  default. Optional `guardian_host_guard` with the `systemd` backend adds an
+  independent kernel/systemd `RuntimeMaxSec` timer plus cgroup CPU/memory/PID
+  bounds; its direct `cgroup` backend has no kernel timer. Scheduled snapshots
+  are also tick-based on that poll and remain local-only; off-device encrypted
+  backup and user-facing export are not implemented yet.
 - Package reports and review requests can be submitted through the loopback
   services (`guardian-package-gate`, `guardian-review-runner`,
   `guardian-transfer`, `guardian-viewer`) or `scripts/workspace_simulator.py`;
@@ -192,10 +296,17 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
 - For `security-lab` VM profiles: a non-root user with Linux KVM access
   (`/dev/kvm` readable/writable), `qemu-system-x86_64`, `qemu-img`, and a
   signed VM base-image catalogue.
-- For optional network enforcement: unprivileged user namespaces, `unshare`,
-  `nsenter`, `nft` usable from a user+net namespace, `pasta` and `ip`, plus a
-  runtime that can actually join the workspace namespace (see the rootless
-  Podman limitation above).
+- For optional network enforcement: unprivileged user namespaces,
+  subordinate UID/GID ranges for the service user in `/etc/subuid` and
+  `/etc/subgid` (with `newuidmap`/`newgidmap`), `unshare`, `nsenter`, `nft`
+  usable from a user+net namespace, `pasta` and `ip`. The supervisor's
+  `PodmanRuntime` wrapper uses `nsenter` and `unshare` and fails closed if any
+  of these are unavailable.
+- For optional host identity/cgroup enforcement: subordinate UID/GID ranges
+  for the service user in `/etc/subuid` and `/etc/subgid` large enough for the
+  configured `host_guard_range_size` per workspace, plus a usable systemd user
+  manager (`systemd-run`/`systemctl --user`) and/or a user-owned writable
+  delegated cgroup v2 subtree with `cpu`, `memory` and `pids` controllers.
 
 ## Configure
 ```bash
@@ -275,12 +386,15 @@ container profiles that allow gateway networking (`starter`). Enable it with
 
 When enabled, the supervisor prepares a per-workspace user+network namespace
 (default-deny nftables policy plus pasta gateway) before launch, passes the
-validated `/proc/<pid>/ns/net` path to the container runtime so it uses
-`--network=ns:<path>` instead of `--network=none`, and cleans the namespace up
-on stop, reset, delete, crash recovery and limit/gateway-failure stops.
-Preparation failures fail closed with an audited action error and no fallback
-to host networking. `security-lab` VMs always remain `-nic none` and never use
-this namespace.
+validated `/proc/<pid>/ns/net` path to `PodmanRuntime`, which runs Podman
+inside that namespace through the fixed `nsenter`/`unshare` wrapper with
+`--network=host` (only inside the wrapper). Without network enforcement the
+existing `--network=none` behavior is unchanged. The supervisor cleans the
+namespace up on stop, reset, delete, crash recovery and limit/gateway-failure
+stops. Preparation or wrapper failures fail closed with an audited action error
+and no fallback to host networking; the supervisor does not pass arbitrary
+environment or arguments into the wrapper. `security-lab` VMs always remain
+`-nic none` and never use this namespace.
 
 Run one reconciliation cycle:
 ```bash
@@ -315,8 +429,10 @@ cgroup v2, unprivileged user namespace settings, private directory ownership
 and modes, the signed image catalogue (at least one image), the signed VM image
 catalogue/trusted keys when configured, QEMU/qemu-img/KVM availability,
 required network enforcement tools (`nft`, `unshare`, `nsenter`, `pasta`, `ip`)
-and its state directory when enabled, and, when configured, gateway admin
-reachability. Passing preflight is an installation check, not a security
+and its state directory when enabled, host guard private state directory,
+subordinate UID/GID availability for the configured range and
+systemd/delegated-cgroup backend capability when enabled, and, when configured,
+gateway admin reachability. Passing preflight is an installation check, not a security
 certification. `--gateway-admin-url` and `--gateway-admin-token-file` (or
 `GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_URL` and
 `GUARDIAN_SUPERVISOR_GATEWAY_ADMIN_TOKEN_FILE`) are optional and accept only
@@ -329,7 +445,7 @@ guardian-workspace-supervisor --help
 ```
 When running the installed service, also install the sibling runtime packages
 from the checkout (or keep them on `PYTHONPATH`):
-`python -m pip install ./platform/vm_runtime ./platform/net_enforce`.
+`python -m pip install ./platform/vm_runtime ./platform/net_enforce ./platform/host_guard`.
 
 For local development, plain `http://127.0.0.1:<port>` is accepted; non-loopback
 servers must use HTTPS. Supervisor requests ignore environment HTTP proxies and
@@ -349,6 +465,15 @@ PYTHONPATH=supervisor ./server/.venv/bin/python -m pytest -q server/tests/test_w
 The integration test runs the real Flask app over HTTP and verifies key
 registration, state reporting, launch/pause reconciliation and signed audit
 batch chain continuation end to end.
+
+`test_network_enforcement_real_host.py` launches a real rootless container
+through `PodmanRuntime` with `guardian_net_enforce`, using a locally built probe
+image from a local Python base image. It skips only when the host lacks
+rootless Podman, rootless nftables, user namespaces/subuid mappings, or a local
+Python base image. On a capable host it asserts the container shares the holder
+netns, allowed gateway-port traffic succeeds, a non-allowed host listener and
+external `1.1.1.1:443` are dropped, bind mounts are writable, pasta/nft rules
+are present, and host-side stop/remove work.
 
 ## Signed policy cache and seccomp hardening
 

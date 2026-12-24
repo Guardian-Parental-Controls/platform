@@ -46,14 +46,22 @@ def real_host_probe() -> None:
         shell=False,
     )
     try:
+        host_netns = os.readlink("/proc/self/ns/net")
+        host_userns = os.readlink("/proc/self/ns/user")
         deadline = time.monotonic() + 3.0
         ready = False
         while time.monotonic() < deadline:
             if probe.poll() is not None:
                 break
-            if Path(f"/proc/{probe.pid}/ns/net").exists():
-                ready = True
-                break
+            try:
+                if (
+                    os.readlink(f"/proc/{probe.pid}/ns/net") != host_netns
+                    and os.readlink(f"/proc/{probe.pid}/ns/user") != host_userns
+                ):
+                    ready = True
+                    break
+            except OSError:
+                pass
             time.sleep(0.01)
         if not ready:
             stderr = (probe.stderr.read() if probe.stderr else b"").decode("utf-8", "replace")

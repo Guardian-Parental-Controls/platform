@@ -146,7 +146,7 @@ def test_podman_runtime_builds_fixed_hardened_arguments(tmp_path):
 
 def test_podman_runtime_drives_a_rootless_lifecycle(tmp_path):
     script, state, log = make_fake_podman(tmp_path)
-    runtime = PodmanRuntime(str(script))
+    runtime = PodmanRuntime(str(script), runtime_root=tmp_path / 'podman-runtime')
     spec = WorkspaceSpec(
         public_id=WS_ID,
         image_id=IMAGE,

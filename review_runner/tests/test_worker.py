@@ -812,6 +812,8 @@ def test_worker_cli_runs_against_fake_http_server(
                 "python3 main.py",
                 "--timeout",
                 "10",
+                "--age-profile",
+                "eight12",
             ]
         )
         captured = capsys.readouterr()
@@ -819,6 +821,7 @@ def test_worker_cli_runs_against_fake_http_server(
         summary = json.loads(captured.out)
         assert summary["runner_result_summary"]["status"] == "completed"
         assert summary["analysis_payload"]["status"] == "completed"
+        assert summary["analysis_payload"]["metadata"]["age_profile"] == "eight12"
         assert VALID_TOKEN not in captured.out
         assert VALID_TOKEN not in captured.err
         assert [call["method"] for call in calls] == ["GET", "POST"]
@@ -892,3 +895,87 @@ def test_worker_cli_reports_config_and_bridge_failures_without_token(
         assert VALID_TOKEN not in captured.err
         assert captured.out == ""
         assert len(calls) == 1
+
+
+def test_worker_passes_age_profile_only_when_supplied(tmp_path: Path):
+    project = tmp_path / "project"
+    project.mkdir()
+    client = FakeReviewClient()
+    service = FakeService()
+    worker = ReviewAnalysisWorker(client, service=service, allowed_source_root=tmp_path)
+    worker.analyze_review(REVIEW_REF, project)
+    assert "age_profile" not in service.calls[0]
+    worker.analyze_review(REVIEW_REF, project, age_profile="eight12")
+    assert service.calls[1]["age_profile"] == "eight12"
+
+
+def test_worker_real_service_attaches_age_profile_and_analyzer_observations(
+    tmp_path: Path, fake_runtime_factory
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text(
+        "print('go kill yourself')\n"
+        "print('send me your password')\n",
+        encoding="utf-8",
+    )
+    secret_value = "AbCd1234EfGh5678IjKl9012"
+
+    def behavior(job, prepared, *, stdout_limit, stderr_limit):
+        return RuntimeResult(
+            exit_code=0,
+            timed_out=False,
+            stdout=f"AWS_SECRET_ACCESS_KEY={secret_value}\n",
+            stderr="",
+            stdout_truncated=False,
+            stderr_truncated=False,
+            duration_ms=6,
+            container_name="fake-container",
+            runtime_kind="fake-disposable-runtime",
+        )
+
+    runtime = fake_runtime_factory(behavior)
+    client = FakeReviewClient()
+    worker = ReviewAnalysisWorker(
+        client, runtime=runtime, allowed_source_root=tmp_path
+    )
+    result = worker.analyze_review(
+        REVIEW_REF,
+        project,
+        command=("python3", "main.py"),
+        timeout=10,
+        age_profile="eight12",
+    )
+    _ref, payload = client.attach_calls[0]
+    _assert_server_analysis_bounds(payload)
+    assert payload["metadata"]["age_profile"] == "eight12"
+    kinds = {obs["kind"] for obs in payload["observations"]}
+    assert {
+        "network_policy",
+        "self_harm_encouragement",
+        "phishing_credential_request",
+        "secret_like_output",
+    } <= kinds
+    assert secret_value not in json.dumps(payload)
+    assert any("[redacted]" in obs["evidence"][0]["excerpt"] for obs in payload["observations"] if obs["kind"] == "secret_like_output")
+    assert result["runner_result_summary"]["status"] == "completed"
+    assert result["runner_result_summary"]["observation_count"] > 1
+    assert "stdout" not in payload
+    assert "stderr" not in payload
+
+
+def test_worker_cli_parser_validates_age_profile():
+    from guardian_review_runner.worker import build_parser
+
+    parser = build_parser()
+    args = parser.parse_args(
+        ["--review-id", "1", "--source-dir", "/tmp", "--age-profile", "teen"]
+    )
+    assert args.age_profile == "teen"
+    assert parser.parse_args(
+        ["--review-id", "1", "--source-dir", "/tmp"]
+    ).age_profile is None
+    with pytest.raises(SystemExit):
+        parser.parse_args(
+            ["--review-id", "1", "--source-dir", "/tmp", "--age-profile", "toddler"]
+        )

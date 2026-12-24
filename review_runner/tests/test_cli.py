@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from guardian_review_runner.cli import main
+from guardian_review_runner.runner import ANALYZER_VERSION
 
 
 def _read_log(log_path: Path) -> list[list[str]]:
@@ -75,7 +76,7 @@ def test_cli_smoke_with_fake_podman(tmp_path: Path, write_fake_podman, capsys):
     result = json.loads(captured.out)
     assert result["exit_code"] == 0
     assert result["stdout"].strip() == "fake-ok"
-    assert result["analyzer_version"] == "0.1.0"
+    assert result["analyzer_version"] == ANALYZER_VERSION
     assert [e["path"] for e in result["filesystem_diff"]["workspace"]["created"]] == [
         "scratch.txt"
     ]

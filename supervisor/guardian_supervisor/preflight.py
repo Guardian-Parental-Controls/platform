@@ -17,6 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ._siblings import ensure_sibling_packages
 from .config import SupervisorConfig
 from .errors import ConfigError, GatewayError, SupervisorError
 from .security import load_control_trusted_keys
@@ -127,6 +128,18 @@ def _read_sysctl(path):
         return None
 
 
+def _default_host_guard_probe(config):
+    ensure_sibling_packages()
+    from guardian_host_guard import HostGuard, HostGuardConfig
+    state_dir = config.host_guard_state_dir or (config.state_dir / 'host_guard')
+    guard = HostGuard(HostGuardConfig(
+        state_dir=state_dir,
+        range_size=config.host_guard_range_size,
+        backend=config.host_guard_cgroup_backend,
+    ))
+    return guard.preflight()
+
+
 def run_preflight(
     config: SupervisorConfig,
     *,
@@ -137,6 +150,7 @@ def run_preflight(
     cgroup_controllers=None,
     userns_clone=None,
     max_user_namespaces=None,
+    host_guard_probe=None,
 ):
     if not isinstance(config, SupervisorConfig):
         raise ConfigError('A validated supervisor configuration is required for preflight.')
@@ -324,6 +338,96 @@ def run_preflight(
         checks.append(_check(
             'network_enforcement', True,
             'Network enforcement is disabled; containers launch with --network=none.',
+            status='warn',
+        ))
+
+    if config.host_guard_enabled:
+        host_guard_state_dir = config.host_guard_state_dir or (config.state_dir / 'host_guard')
+        state_check = _check_directory(
+            'host_guard_state_directory', host_guard_state_dir,
+            private=True, euid=euid,
+        )
+        checks.append(state_check)
+        if state_check['status'] != 'pass':
+            checks.append(_check(
+                'host_guard', False,
+                'Host guard is enabled but its private state directory is not usable: '
+                + state_check['detail'],
+            ))
+        else:
+            probe_fn = _default_host_guard_probe if host_guard_probe is None else host_guard_probe
+            try:
+                data = probe_fn(config)
+                if not isinstance(data, dict):
+                    raise RuntimeError('Host guard probe returned an invalid result.')
+            except Exception as exc:  # noqa: BLE001 - host prerequisite probe boundary
+                detail = str(exc) or type(exc).__name__
+                checks.append(_check('host_guard_subuid', False, f'Host guard probe failed: {detail}'))
+                checks.append(_check('host_guard_subgid', False, f'Host guard probe failed: {detail}'))
+                checks.append(_check('host_guard_backend', False, f'Host guard probe failed: {detail}'))
+                checks.append(_check('host_guard', False, f'Host guard is unavailable: {detail}'))
+            else:
+                range_size = data.get('range_size', config.host_guard_range_size)
+                host_user = data.get('host_user') or '(unknown)'
+                subuid_ok = bool(data.get('subuid_available'))
+                subgid_ok = bool(data.get('subgid_available'))
+                backend_ok = bool(data.get('backend')) and not data.get('backend_error')
+                if subuid_ok:
+                    subuid_detail = (
+                        f'Subordinate UID range of {range_size} IDs is available for '
+                        f'{host_user} starting at {data.get("subuid_start")}.'
+                    )
+                else:
+                    subuid_detail = (
+                        'No subordinate UID range of '
+                        f'{range_size} IDs is available for {host_user}: '
+                        f'{data.get("subuid_error") or "unavailable"}.'
+                    )
+                if subgid_ok:
+                    subgid_detail = (
+                        f'Subordinate GID range of {range_size} IDs is available for '
+                        f'{host_user} starting at {data.get("subgid_start")}.'
+                    )
+                else:
+                    subgid_detail = (
+                        'No subordinate GID range of '
+                        f'{range_size} IDs is available for {host_user}: '
+                        f'{data.get("subgid_error") or "unavailable"}.'
+                    )
+                checks.append(_check('host_guard_subuid', subuid_ok, subuid_detail))
+                checks.append(_check('host_guard_subgid', subgid_ok, subgid_detail))
+                if backend_ok:
+                    backend_detail = (
+                        f'Host guard cgroup backend resolved to {data.get("backend")}.'
+                    )
+                else:
+                    backend_detail = (
+                        'Host guard cgroup backend is unavailable: '
+                        f'{data.get("backend_error") or "no usable backend"}.'
+                    )
+                checks.append(_check('host_guard_backend', backend_ok, backend_detail))
+                all_ok = bool(data.get('ok', True)) and subuid_ok and subgid_ok and backend_ok
+                if all_ok:
+                    aggregate_detail = (
+                        f'Host guard is ready for {host_user} with range size {range_size} '
+                        f'and backend {data.get("backend")}.'
+                    )
+                else:
+                    problems = []
+                    if not subuid_ok:
+                        problems.append('subordinate UIDs unavailable')
+                    if not subgid_ok:
+                        problems.append('subordinate GIDs unavailable')
+                    if not backend_ok:
+                        problems.append('cgroup backend unavailable')
+                    if not problems and not data.get('ok', True):
+                        problems.append(str(data.get('error') or 'probe failed'))
+                    aggregate_detail = 'Host guard is unavailable: ' + '; '.join(problems) + '.'
+                checks.append(_check('host_guard', all_ok, aggregate_detail))
+    else:
+        checks.append(_check(
+            'host_guard', True,
+            'Host guard identity and cgroup integration is disabled.',
             status='warn',
         ))
 

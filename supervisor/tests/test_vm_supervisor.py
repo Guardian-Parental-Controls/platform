@@ -36,6 +36,9 @@ class FakeVMRuntime:
     def status(self, public_id):
         return self.state
 
+    def pid(self, public_id):
+        return 4343 if self.state in {'running', 'paused'} else None
+
     def launch(self, spec):
         self.calls.append(('launch', spec))
         self.specs.append(spec)

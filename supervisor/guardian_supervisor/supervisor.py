@@ -25,7 +25,7 @@ from .gateway import (
     gateway_policy_changed,
 )
 from .images import ImageCatalogue
-from .runtime import PodmanRuntime, WorkspaceSpec, validate_network_namespace
+from .runtime import PIDS_LIMIT, PodmanRuntime, WorkspaceSpec, validate_network_namespace
 from .security import canonical_json, load_control_trusted_keys, verify_signature
 from .security import (
     isoformat_z,
@@ -74,6 +74,7 @@ RESTART_BLOCK_DETAIL = 'auto_restart_block_detail'
 SERVICE_ACTIVE = 'service_active'
 REGISTERED_KEY_ID = 'registered_key_id'
 CRASH_DETAIL = 'Workspace was recovered after an unexpected supervisor exit and left stopped. Use Launch to start it again.'
+HOST_GUARD_EXPIRED_DETAIL = 'Host guard cgroup/systemd scope expired or became inactive; the workspace was stopped.'
 GATEWAY_AUDIT_LAST_SEQ = 'gateway_audit_last_seq'
 GATEWAY_SYNC_STATE = 'gateway_sync_state'
 LAST_SCHEDULED_SNAPSHOT_AT = 'last_scheduled_snapshot_at'
@@ -105,6 +106,12 @@ class _RuntimeAdapter:
     def status(self, public_id):
         return self._call('status', public_id)
 
+    def pid(self, public_id):
+        method = getattr(self._runtime, 'pid', None)
+        if not callable(method):
+            return None
+        return self._call('pid', public_id)
+
     def launch(self, spec):
         return self._call('launch', spec)
 
@@ -124,13 +131,16 @@ class _RuntimeAdapter:
 class WorkspaceSupervisor:
     def __init__(self, config, *, api=None, runtime=None, store=None, paths=None,
                  images=None, snapshots=None, gateway=None, clock=None, sleeper=None,
-                 vm_runtime=None, vm_images=None, net_enforcer=None):
+                 vm_runtime=None, vm_images=None, net_enforcer=None, host_guard=None):
         self.config = config
         self.log = logging.getLogger('guardian_supervisor')
         self.api = api or WorkspaceApiClient(
             config.server_url, config.workspace_public_id, config.token,
         )
-        self.runtime = runtime or PodmanRuntime(config.podman_path)
+        self.runtime = runtime or PodmanRuntime(
+            config.podman_path,
+            runtime_root=config.state_dir / 'podman_runtime',
+        )
         self.paths = paths or WorkspacePaths(config.workspaces_root)
         self.store = store or LocalAuditStore(config.state_dir / 'supervisor.db')
         self.images = images or ImageCatalogue.load(
@@ -172,6 +182,22 @@ class WorkspaceSupervisor:
                 ))
             except Exception as exc:  # noqa: BLE001 - fail closed when a launch is attempted
                 self._net_enforcer_error = str(exc) or type(exc).__name__
+        self.host_guard = host_guard
+        self._host_guard_error = None
+        if host_guard is None and getattr(config, 'host_guard_enabled', False):
+            try:
+                ensure_sibling_packages()
+                from guardian_host_guard import HostGuard, HostGuardConfig
+                host_guard_state_dir = (
+                    config.host_guard_state_dir or (config.state_dir / 'host_guard')
+                )
+                self.host_guard = HostGuard(HostGuardConfig(
+                    state_dir=host_guard_state_dir,
+                    range_size=config.host_guard_range_size,
+                    backend=config.host_guard_cgroup_backend,
+                ))
+            except Exception as exc:  # noqa: BLE001 - held until a launch is attempted
+                self._host_guard_error = str(exc) or type(exc).__name__
         self.snapshots = snapshots or SnapshotStore(config.state_dir)
         if gateway is None and getattr(config, 'gateway_admin_url', ''):
             gateway = GatewayAdminClient(config.gateway_admin_url, config.gateway_admin_token)
@@ -443,6 +469,282 @@ class WorkspaceSupervisor:
         except Exception as exc:  # noqa: BLE001
             raise RuntimeFailure(f'Workspace network cleanup failed: {exc}') from exc
 
+    # ------------------------------------------------------------ host guard
+
+    def _host_guard_enabled(self):
+        return (
+            bool(getattr(self.config, 'host_guard_enabled', False))
+            or self.host_guard is not None
+        )
+
+    def _host_guard_unavailable_detail(self):
+        return self._host_guard_error or 'host guard was not initialized'
+
+    def _host_guard_policy(self, bootstrap):
+        policy = bootstrap.get('policy') or {}
+        quotas = policy.get('quotas') if isinstance(policy, dict) else None
+        if not isinstance(quotas, dict):
+            raise BoundaryError('Workspace policy is missing quota settings.')
+        session_minutes = quotas.get('session_minutes')
+        if (
+            isinstance(session_minutes, bool)
+            or not isinstance(session_minutes, int)
+            or not 15 <= session_minutes <= 480
+        ):
+            raise BoundaryError('Workspace session limit is outside the supported range.')
+        return {
+            'cpu_cores': quotas.get('cpu_cores'),
+            'memory_mb': quotas.get('memory_mb'),
+            'pids': PIDS_LIMIT,
+            'session_minutes': session_minutes,
+        }
+
+    def _prepare_host_guard(self, bootstrap):
+        if not self._host_guard_enabled():
+            return None
+        if self.host_guard is None:
+            raise RuntimeFailure(
+                'Host guard is enabled but unavailable: ' + self._host_guard_unavailable_detail()
+            )
+        policy = self._host_guard_policy(bootstrap)
+        range_size = getattr(self.config, 'host_guard_range_size', 65536)
+        try:
+            result = self.host_guard.prepare(
+                self.public_id, policy, range_size=range_size,
+            )
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fail closed on host guard errors
+            raise RuntimeFailure(f'Workspace host guard prepare failed: {exc}') from exc
+        if not isinstance(result, dict) or not isinstance(result.get('identity'), dict):
+            raise RuntimeFailure('Workspace host guard returned an invalid preparation result.')
+        scope = result.get('scope')
+        if isinstance(scope, dict) and scope.get('active') is False:
+            raise RuntimeFailure('Workspace host guard scope did not become active.')
+        return result
+
+    def _cleanup_host_guard(self, bootstrap=None, *, suppress=False):
+        if not self._host_guard_enabled():
+            return False
+        if self.host_guard is None:
+            if suppress:
+                return False
+            raise RuntimeFailure(
+                'Host guard is enabled but unavailable: ' + self._host_guard_unavailable_detail()
+            )
+        try:
+            return self.host_guard.cleanup(self.public_id)
+        except Exception as exc:  # noqa: BLE001 - converted to audited supervisor failure
+            if suppress:
+                self.log.warning(
+                    'Host guard cleanup failed for %s: %s', self.public_id, exc,
+                )
+                return False
+            if isinstance(exc, SupervisorError):
+                raise
+            raise RuntimeFailure(f'Workspace host guard cleanup failed: {exc}') from exc
+
+    def _runtime_pid(self, runtime, bootstrap):
+        getter = getattr(runtime, 'pid', None)
+        pid = None
+        if callable(getter):
+            try:
+                pid = getter(self.public_id)
+            except SupervisorError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeFailure(f'Could not query the workspace runtime PID: {exc}') from exc
+        if pid is not None:
+            if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+                raise RuntimeFailure('The workspace runtime returned an invalid process PID.')
+            return pid
+        profile = bootstrap.get('profile') or {}
+        if self._profile_is_vm(profile):
+            underlying = getattr(runtime, '_runtime', None)
+            if underlying is None:
+                underlying = self.vm_runtime
+            inspect = getattr(underlying, '_inspect_vm', None)
+            if callable(inspect):
+                try:
+                    _vm_dir, exists, raw_pid = inspect(self.public_id)
+                except SupervisorError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    raise RuntimeFailure(f'Could not query the VM process PID: {exc}') from exc
+                if exists and isinstance(raw_pid, int) and not isinstance(raw_pid, bool) and raw_pid > 1:
+                    return raw_pid
+        return None
+
+    def _attach_host_guard(self, bootstrap, runtime):
+        if not self._host_guard_enabled():
+            return None
+        if self.host_guard is None:
+            raise RuntimeFailure(
+                'Host guard is enabled but unavailable: ' + self._host_guard_unavailable_detail()
+            )
+        pid = self._runtime_pid(runtime, bootstrap)
+        if pid is None:
+            raise RuntimeFailure(
+                'Workspace host guard could not determine the runtime process PID to attach; '
+                'refusing to run the workspace without an enforced cgroup scope.',
+            )
+        try:
+            attach = getattr(self.host_guard, 'attach', None)
+            if callable(attach):
+                attach(self.public_id, pid)
+            else:
+                cgroup_guard = getattr(self.host_guard, 'cgroup_guard', None)
+                cgroup_attach = getattr(cgroup_guard, 'attach', None)
+                if not callable(cgroup_attach):
+                    raise RuntimeFailure(
+                        'Workspace host guard does not support attaching a runtime process PID.',
+                    )
+                cgroup_attach(self.public_id, pid)
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fail closed when attachment fails
+            raise RuntimeFailure(
+                f'Workspace host guard could not attach runtime process {pid}: {exc}',
+            ) from exc
+        return pid
+
+    def _launch_runtime(self, runtime, bootstrap, spec):
+        if not self._host_guard_enabled():
+            return runtime.launch(spec)
+        launched = False
+        try:
+            self._prepare_host_guard(bootstrap)
+            result = runtime.launch(spec)
+            launched = True
+            self._attach_host_guard(bootstrap, runtime)
+            return result
+        except Exception:
+            try:
+                status = runtime.status(self.public_id)
+                if status in {'running', 'paused'}:
+                    runtime.stop(self.public_id)
+            except Exception:  # noqa: BLE001 - best-effort teardown before re-raising
+                self.log.warning(
+                    'Could not stop workspace runtime after host guard failure for %s',
+                    self.public_id, exc_info=True,
+                )
+            if launched:
+                try:
+                    runtime.remove(self.public_id, missing_ok=True)
+                except Exception:  # noqa: BLE001
+                    self.log.warning(
+                        'Could not remove workspace runtime after host guard failure for %s',
+                        self.public_id, exc_info=True,
+                    )
+            self._cleanup_host_guard(bootstrap, suppress=True)
+            try:
+                self._cleanup_network(bootstrap)
+            except Exception:  # noqa: BLE001 - preserve the original fail-closed error
+                self.log.warning(
+                    'Could not clean up network enforcement after host guard failure for %s',
+                    self.public_id, exc_info=True,
+                )
+            raise
+
+    def _host_guard_status(self):
+        if not self._host_guard_enabled():
+            return None
+        if self.host_guard is None:
+            raise RuntimeFailure(
+                'Host guard is enabled but unavailable: ' + self._host_guard_unavailable_detail()
+            )
+        method = getattr(self.host_guard, 'status', None)
+        if not callable(method):
+            return {'state': 'absent'}
+        try:
+            status = method(self.public_id)
+        except SupervisorError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeFailure(f'Workspace host guard status failed: {exc}') from exc
+        if not isinstance(status, dict):
+            raise RuntimeFailure('Workspace host guard returned an invalid status.')
+        return status
+
+    @staticmethod
+    def _host_guard_expired(status):
+        if not isinstance(status, dict):
+            return False
+        state = status.get('state')
+        if state == 'stale':
+            return True
+        scope = status.get('scope')
+        if state == 'active' and isinstance(scope, dict) and scope.get('active') is False:
+            return True
+        return False
+
+    def _host_guard_report(self):
+        if not self._host_guard_enabled():
+            return None
+        report = {
+            'enabled': True,
+            'available': self.host_guard is not None,
+            'configured_backend': getattr(self.config, 'host_guard_cgroup_backend', 'auto'),
+            'range_size': getattr(self.config, 'host_guard_range_size', 65536),
+            'runtime_uidmap_applied': False,
+        }
+        state_dir = getattr(self.config, 'host_guard_state_dir', None)
+        if state_dir is not None:
+            report['state_dir'] = str(state_dir)
+        if self.host_guard is None:
+            report.update({
+                'status': 'unavailable',
+                'error': self._host_guard_unavailable_detail(),
+            })
+            return report
+        status_method = getattr(self.host_guard, 'status', None)
+        if not callable(status_method):
+            report.update({
+                'status': 'unknown',
+                'note': 'Host guard object did not expose status().',
+            })
+            return report
+        try:
+            status = status_method(self.public_id)
+        except Exception as exc:  # noqa: BLE001 - reporting must not crash the tick
+            report.update({
+                'status': 'error',
+                'error': str(exc) or type(exc).__name__,
+            })
+            return report
+        if not isinstance(status, dict):
+            report.update({'status': 'error', 'error': 'invalid host guard status'})
+            return report
+        identity = status.get('identity') if isinstance(status.get('identity'), dict) else {}
+        scope = status.get('scope') if isinstance(status.get('scope'), dict) else {}
+        raw_limits = status.get('limits')
+        if not isinstance(raw_limits, dict):
+            raw_limits = scope.get('limits') if isinstance(scope.get('limits'), dict) else None
+        report.update({
+            'status': status.get('state'),
+            'public_id': status.get('public_id') or self.public_id,
+            'host_user': identity.get('host_user'),
+            'subuid_start': identity.get('subuid_start'),
+            'subuid_count': identity.get('subuid_count'),
+            'subgid_start': identity.get('subgid_start'),
+            'subgid_count': identity.get('subgid_count'),
+            'identity_state': identity.get('state'),
+            'backend': status.get('backend') or scope.get('backend'),
+            'unit': scope.get('unit'),
+            'cgroup_path': scope.get('cgroup_path'),
+            'scope_active': scope.get('active'),
+            'timer_enforced': scope.get('timer_enforced'),
+            'limits': raw_limits,
+            'identity': identity or None,
+            'scope': scope or None,
+            'identity_note': (
+                'Subordinate UID/GID range is reserved for this workspace; runtime user '
+                'namespace uidmap/gidmap is not applied, so bind-mounted host files remain '
+                'owned by the host user.'
+            ),
+        })
+        return report
+
     # ---------------------------------------------------------------- spec
 
     def _spec_for(self, bootstrap):
@@ -522,6 +824,8 @@ class WorkspaceSupervisor:
             'disk_used_bytes': usage,
             'disk_quota_mb': quotas.get('disk_mb') if isinstance(quotas, dict) else None,
         }
+        if self._host_guard_enabled():
+            payload['host_guard'] = self._host_guard_report()
         if extra:
             payload.update(extra)
         return payload
@@ -798,6 +1102,7 @@ class WorkspaceSupervisor:
             if status in {'running', 'paused'}:
                 runtime.stop(self.public_id)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
             workspace_dir = self.paths.workspace_dir(self.public_id)
             restored = self.snapshots.restore(
                 self.public_id, workspace_dir, snapshot_path=path,
@@ -878,12 +1183,18 @@ class WorkspaceSupervisor:
         status = runtime.status(self.public_id)
         if action == 'launch':
             if status == 'running':
+                if self._host_guard_enabled():
+                    if self._host_guard_expired(self._host_guard_status()):
+                        raise RuntimeFailure(
+                            'Workspace host guard scope is not active; refusing to report '
+                            'running without an enforced cgroup scope.',
+                        )
                 return 'running', 'Workspace is already running.'
             if status == 'paused':
                 runtime.unpause(self.public_id)
                 return 'running', 'Workspace resumed.'
             spec, _layout, _quota = self._spec_for(bootstrap)
-            runtime.launch(spec)
+            self._launch_runtime(runtime, bootstrap, spec)
             return 'running', 'Workspace started.'
         if action == 'pause':
             if status == 'paused':
@@ -896,6 +1207,7 @@ class WorkspaceSupervisor:
             if status in {'running', 'paused'}:
                 runtime.stop(self.public_id)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
             self._snapshot_project(bootstrap, 'stop')
             if status in {'running', 'paused'}:
                 return 'stopped', 'Workspace stopped.'
@@ -905,10 +1217,11 @@ class WorkspaceSupervisor:
                 runtime.stop(self.public_id)
                 runtime.remove(self.public_id, missing_ok=True)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
             self.paths.reset_tools(self.public_id)
             if desired_state == 'running':
                 spec, _layout, _quota = self._spec_for(bootstrap)
-                runtime.launch(spec)
+                self._launch_runtime(runtime, bootstrap, spec)
                 return 'running', 'Workspace tools reset and the workspace restarted.'
             return 'stopped', 'Workspace tools were reset.'
         if action == 'reset_clean':
@@ -916,17 +1229,19 @@ class WorkspaceSupervisor:
                 runtime.stop(self.public_id)
                 runtime.remove(self.public_id, missing_ok=True)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
             self._snapshot_project(bootstrap, 'pre_reset_clean', required=True)
             self.paths.reset_clean(self.public_id)
             if desired_state == 'running':
                 spec, _layout, _quota = self._spec_for(bootstrap)
-                runtime.launch(spec)
+                self._launch_runtime(runtime, bootstrap, spec)
                 return 'running', 'Workspace reset clean and restarted.'
             return 'stopped', 'Workspace was reset clean.'
         if action == 'delete':
             if status is not None:
                 runtime.remove(self.public_id, missing_ok=True)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
             self.paths.delete_workspace(self.public_id)
             return 'deleted', 'Workspace resources were removed.'
         raise BoundaryError('The control plane requested an unsupported workspace action.')
@@ -1001,6 +1316,7 @@ class WorkspaceSupervisor:
             runtime = self._runtime_for(bootstrap)
             runtime.stop(self.public_id)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
         except Exception as exc:  # noqa: BLE001
             if not isinstance(exc, SupervisorError):
                 wrapped = RuntimeFailure(str(exc) or 'Workspace stop failed.')
@@ -1054,6 +1370,11 @@ class WorkspaceSupervisor:
         status = runtime.status(self.public_id)
         if desired_state == 'running':
             if status == 'running':
+                if self._host_guard_enabled():
+                    if self._host_guard_expired(self._host_guard_status()):
+                        return self._limit_stop(
+                            'host_guard_expired', HOST_GUARD_EXPIRED_DETAIL, bootstrap,
+                        )
                 limited = self._enforce_running_limits(bootstrap)
                 if limited is not None:
                     return limited
@@ -1070,6 +1391,11 @@ class WorkspaceSupervisor:
                     detail = self.store.get_meta(RESTART_BLOCK_DETAIL) or 'Workspace was stopped by a local limit.'
                     return {'state': 'stopped', 'detail': detail, 'ack_revision': None, 'failure_key': None}
                 self._clear_restart_block()
+            elif self._host_guard_enabled():
+                if self._host_guard_expired(self._host_guard_status()):
+                    return self._limit_stop(
+                        'host_guard_expired', HOST_GUARD_EXPIRED_DETAIL, bootstrap,
+                    )
             return self._execute_action('launch', bootstrap, ack_revision=None)
         if desired_state == 'paused':
             if status == 'paused':
@@ -1080,11 +1406,19 @@ class WorkspaceSupervisor:
         if desired_state == 'stopped':
             if status in {'running', 'paused'}:
                 return self._execute_action('stop', bootstrap, ack_revision=None)
+            if self._host_guard_enabled():
+                host_status = self._host_guard_status()
+                if isinstance(host_status, dict) and host_status.get('state') not in {None, 'absent', 'released'}:
+                    self._cleanup_host_guard(bootstrap)
             return {'state': 'stopped', 'detail': 'Workspace is stopped.', 'ack_revision': None, 'failure_key': None}
         # desired_state == 'deleted'
         exists = status is not None or self.paths.workspace_exists(self.public_id)
         if exists:
             return self._execute_action('delete', bootstrap, ack_revision=bootstrap.get('desired_revision'))
+        if self._host_guard_enabled():
+            host_status = self._host_guard_status()
+            if isinstance(host_status, dict) and host_status.get('state') not in {None, 'absent', 'released'}:
+                self._cleanup_host_guard(bootstrap)
         return {'state': 'deleted', 'detail': 'Workspace resources are deleted.', 'ack_revision': None, 'failure_key': None}
 
     # ------------------------------------------------------------- reporting
@@ -1140,6 +1474,7 @@ class WorkspaceSupervisor:
             if status in {'running', 'paused'}:
                 runtime.stop(self.public_id)
             self._cleanup_network(bootstrap)
+            self._cleanup_host_guard(bootstrap)
         except SupervisorError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -1225,6 +1560,7 @@ class WorkspaceSupervisor:
         if status in {'running', 'paused'}:
             runtime.stop(self.public_id)
         self._cleanup_network(bootstrap)
+        self._cleanup_host_guard(bootstrap)
         restored = False
         workspace_dir = self.paths.workspace_dir(self.public_id)
         project_path = workspace_dir / 'project'

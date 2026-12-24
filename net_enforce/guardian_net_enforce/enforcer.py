@@ -239,6 +239,7 @@ class NetworkEnforcer:
             str(self.config.unshare_path),
             "--user",
             "--map-root-user",
+            "--map-auto",
             "--net",
             str(self._sleep_path),
             "infinity",

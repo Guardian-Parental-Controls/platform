@@ -133,6 +133,9 @@ class FakeRuntime:
     def status(self, public_id):
         return self.container
 
+    def pid(self, public_id):
+        return 4242 if self.container in {'running', 'paused'} else None
+
     def launch(self, spec):
         self.calls.append(('launch', spec))
         self.container = 'running'

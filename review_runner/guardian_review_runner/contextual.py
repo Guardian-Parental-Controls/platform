@@ -263,6 +263,66 @@ _DYNAMIC_EXPLANATIONS: dict[str, dict[str, str]] = {
         "benign": "Verbose logging or repeated progress messages can exceed output limits without indicating a problem.",
         "hint": "Increase verbosity only in a disposable copy or inspect the program's logging settings.",
     },
+    "network_attempt": {
+        "what": "Captured output contains wording associated with an outbound network request to a non-loopback host or address.",
+        "benign": "Connection-error tracebacks, logging, and code printed during a failed import can produce similar wording; networking is disabled, so this describes a message or attempted path rather than a completed transfer.",
+        "hint": "Inspect the cited output line and compare it with the network-policy observation before drawing conclusions about intent.",
+    },
+    "secret_like_output": {
+        "what": "Captured output contains a value that lexically resembles a credential or secret; the evidence excerpt is redacted.",
+        "benign": "Synthetic placeholders, test fixtures, and debug prints can resemble credentials; the runtime supplied only placeholder environment values and networking is disabled.",
+        "hint": "Check whether the cited line came from printing synthetic environment variables or from an actual secret fixture, and rotate any real credential outside this tool.",
+    },
+    "credential_exfil_pattern": {
+        "what": "A captured output line contains a credential-like value alongside wording associated with sending data over a network; the evidence excerpt is redacted.",
+        "benign": "Debug output and code samples printed to logs can combine both patterns; because networking is disabled, no transfer occurred.",
+        "hint": "Inspect the cited line and surrounding code to understand whether this was logging, a teaching example, or an attempted transfer path.",
+    },
+    "encoded_exec_indicator": {
+        "what": "Output or source contains a construct that combines decoding with dynamic execution.",
+        "benign": "Serialization helpers, compression code, and teaching demonstrations can use these APIs for ordinary reasons.",
+        "hint": "Decode or print the intermediate value in a disposable copy to inspect what the construct produces.",
+    },
+    "process_exec_indicator": {
+        "what": "Captured output or source contains wording associated with starting another process.",
+        "benign": "Utilities and course exercises often launch local helpers or interpreters for ordinary tasks.",
+        "hint": "Trace the command arguments and confirm whether the call is needed for the intended task.",
+    },
+    "mass_file_deletion": {
+        "what": "Several files present in the disposable workspace were removed during the run.",
+        "benign": "Cleanup routines, build steps, and exercises that reset state can remove multiple files.",
+        "hint": "Compare the deleted paths with the program's intended cleanup and review the cited filesystem diff entries.",
+    },
+    "encryption_like_file_changes": {
+        "what": "Files were created or modified with names or extensions commonly associated with encryption or ransomware.",
+        "benign": "Archive tools, exercises about encryption, and test fixtures can produce similar extensions or renamed copies.",
+        "hint": "Inspect the cited created or renamed files and treat the naming pattern as a heuristic rather than proof.",
+    },
+    "ransom_note_indicator": {
+        "what": "A created or modified file name resembles a ransom-note filename pattern.",
+        "benign": "A class exercise or test fixture about ransomware may create a sample note file.",
+        "hint": "Open the cited file in a disposable copy to see whether it is an exercise artifact or real content.",
+    },
+    "self_harm_encouragement": {
+        "what": "Source or output contains an explicit phrase that resembles encouragement of self-harm under the configured age profile.",
+        "benign": "Quotations, fiction, prevention material, lyrics, or classroom discussion can contain the same wording.",
+        "hint": "Review the cited file or line in full context and involve appropriate human support instead of relying on this lexical match.",
+    },
+    "phishing_credential_request": {
+        "what": "Source or output contains wording that asks for a password, passcode, or personal credential.",
+        "benign": "Ordinary login forms, tutorials, and security exercises can use similar wording.",
+        "hint": "Inspect the cited line and surrounding context to see whether it is a local exercise form or asks for real credentials.",
+    },
+    "phishing_login_form_pattern": {
+        "what": "A source file pairs a password input field with a non-loopback form destination.",
+        "benign": "Teaching examples and tests sometimes submit placeholder forms to documentation URLs or loopback addresses.",
+        "hint": "Check whether the form destination is intentional and whether the page is part of an exercise.",
+    },
+    "secrecy_request": {
+        "what": "Source or output contains an explicit phrase asking someone to keep a secret from a parent, guardian, or teacher.",
+        "benign": "Fiction, role-play exercises, and privacy lessons can include the same wording.",
+        "hint": "Read the cited line and surrounding context to understand who is speaking and what is being kept private.",
+    },
     "generic": {
         "what": "A dynamic observation was recorded during the disposable analysis run.",
         "benign": "The observation may be an expected consequence of the program or its isolated environment.",

@@ -73,6 +73,12 @@ def build_parser():
     parser.add_argument('--net-gateway-host', help='Gateway IPv4 address inside the workspace namespace (default 10.0.2.2).')
     parser.add_argument('--net-dns-servers', help='Comma-separated IPv4 DNS servers allowed in the workspace namespace.')
     parser.add_argument('--net-enforce-state-dir', help='Private directory for network namespace state (default state_dir/net_enforce).')
+    parser.add_argument('--host-guard', action='store_true', default=None,
+                        help='Enable per-workspace subordinate identity and cgroup/systemd limits (GUARDIAN_SUPERVISOR_HOST_GUARD).')
+    parser.add_argument('--host-guard-state-dir', help='Private directory for host guard state (default state_dir/host_guard).')
+    parser.add_argument('--host-guard-range-size', type=int, default=None,
+                        help='Subordinate UID/GID range size per workspace (default 65536).')
+    parser.add_argument('--host-guard-cgroup-backend', help="Host guard cgroup backend: auto, systemd or cgroup (default auto).")
     parser.add_argument('--gateway-admin-url', help='Loopback workspace gateway admin URL.')
     parser.add_argument('--gateway-admin-token-file', help='Path to mode-0600 gateway admin token file.')
     parser.add_argument('--podman', help='Absolute path to Podman.')
@@ -109,6 +115,10 @@ def main(argv=None):
             net_gateway_host=args.net_gateway_host,
             net_dns_servers=args.net_dns_servers,
             net_enforce_state_dir=args.net_enforce_state_dir,
+            host_guard_enabled=args.host_guard,
+            host_guard_state_dir=args.host_guard_state_dir,
+            host_guard_range_size=args.host_guard_range_size,
+            host_guard_cgroup_backend=args.host_guard_cgroup_backend,
             env=dict(os.environ, **{
                 key: value for key, value in {
                     'GUARDIAN_SUPERVISOR_PODMAN': args.podman,

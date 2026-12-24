@@ -102,7 +102,13 @@ REQUIRED_PATHS = ['docs/guardian-workspaces-mvp.md',
  'windows_supervisor/guardian_windows_supervisor/supervisor.py',
  'review_runner/guardian_review_runner/worker.py',
  'supervisor/guardian_supervisor/vm_images.py',
- 'supervisor/guardian_supervisor/vm_catalogue.py']
+ 'supervisor/guardian_supervisor/vm_catalogue.py',
+ 'host_guard/README.md',
+ 'host_guard/pyproject.toml',
+ 'host_guard/guardian_host_guard/hostguard.py',
+ 'review_runner/guardian_review_runner/analyzers.py',
+ 'review_runner/guardian_review_runner/sinkhole.py',
+ 'review_runner/guardian_review_runner/vm_backend.py']
 
 RUNTIME_FLAG_FILES = {'supervisor/guardian_supervisor/runtime.py': ['--network=none',
                                                '--pull=never',

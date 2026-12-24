@@ -27,19 +27,27 @@ Guardian supervisor; it does not modify the supervisor itself.
   - `/usr/bin/nft` (with nftables usable from a user+net namespace)
   - `/usr/bin/pasta` (passt/pasta user-mode networking)
 - A private `state_dir` owned by the service user, mode `0700`.
+- Subordinate UID/GID ranges for the service user in `/etc/subuid` and
+  `/etc/subgid` (plus `newuidmap`/`newgidmap`), because the namespace holder
+  maps them with `unshare --map-auto`. Rootless Podman `--userns=keep-id` and
+  ID-mapped storage layers also require these subordinate mappings.
 - Host `/etc/resolv.conf` should contain a usable nameserver if gateway DNS
   forwarding is needed (the first IPv4 nameserver is passed to pasta as
   `--dns-host`).
 
 Tested on this host with: `pasta 0^20261204.ga39d958-1.fc45.x86_64`,
-rootless user uid 1000, unprivileged userns enabled, and
-`unshare`/`nsenter`/`ip`/`nft` from `/usr/bin`.
+rootless user uid 1000 with subordinate ranges in `/etc/subuid` and
+`/etc/subgid`, unprivileged userns enabled, and `unshare`/`nsenter`/`ip`/`nft`
+from `/usr/bin`.
 
 ### Real host behavior discovered during implementation
 
-- `unshare --user --map-root-user --net <sleep> infinity` creates a persistent
-  namespace holder; the spawned PID is the holder whose `/proc/<pid>/ns/net`
-  is the workspace namespace.
+- `unshare --user --map-root-user --map-auto --net <sleep> infinity` creates a
+  persistent namespace holder; the spawned PID is the holder whose
+  `/proc/<pid>/ns/net` is the workspace namespace. `--map-auto` adds the
+  service user's subordinate UID/GID range to the holder user namespace, which
+  is required to run a rootless Podman container inside it (notably for
+  `--userns=keep-id` and ID-mapped overlay layers).
 - `nsenter --target <pid> --user --net --preserve-credentials <cmd>` works from
   the owning unprivileged user and is used for `ip link set lo up` and for
   `nft -c -f -` / `nft -f -` / `nft list table ...`.
@@ -130,7 +138,7 @@ Behavior:
 - Starts the holder with fixed argv (no shell, no injection):
 
   ```
-  <unshare_path> --user --map-root-user --net <sleep_path> infinity
+  <unshare_path> --user --map-root-user --map-auto --net <sleep_path> infinity
   ```
 
 - Brings up `lo` with `nsenter --target PID --user --net
@@ -261,17 +269,22 @@ Suggested wiring (supervisor code itself is not part of this package):
        # call prepare() again or fail closed
    ```
 
-   Intended container argument: replace `--network=none` with
-   `--network=ns:/proc/<holder_pid>/ns/net` (i.e. `--network=ns:{ns_path}`).
-   The container's `/etc/resolv.conf` (or runtime DNS configuration) must point
-   at `gateway_host` or one of `dns_servers`; pasta's `--dns` option advertises
-   the resolver via DHCP/NDP, but pasta does not edit container files.
+   The container runtime must not pass this path directly to rootless Podman
+   (`--network=ns:...` fails rootless; see the next section). The supervisor's
+   `PodmanRuntime` launches a fixed wrapper that enters
+   `/proc/<holder_pid>/ns/net` (and the holder user namespace) first, creates a
+   private mount namespace inside it, and runs Podman with `--network=host`
+   **inside that enforced namespace**. The container process therefore shares
+   the holder netns, never the host netns. The container's `/etc/resolv.conf`
+   (or runtime DNS configuration) must point at `gateway_host` or one of
+   `dns_servers`; pasta's `--dns` option advertises the resolver via DHCP/NDP,
+   but pasta does not edit container files.
 
 4. On container stop/remove, workspace delete, failure, or crash recovery:
    stop/remove the container first, then call `enforcer.cleanup(spec.public_id)`.
    `cleanup` is idempotent. `status(public_id)` can be used for health checks.
 
-### Rootless Podman note (tested limitation on this host)
+### Rootless Podman integration (tested on this host)
 
 Passing `--network=ns:/proc/<holder_pid>/ns/net` directly to rootless Podman
 6.2.1 on this host failed before container creation with:
@@ -280,25 +293,63 @@ Passing `--network=ns:/proc/<holder_pid>/ns/net` directly to rootless Podman
 Error: cannot find specified network namespace path: faccessat /proc/<pid>/ns/net: permission denied
 ```
 
-Rootless Podman re-executes in its own user namespace (`podman unshare` shows
-uid 0 mapped to host uid 1000) and cannot open the `/proc/<pid>/ns/net` of a
-sibling user namespace owned by the service user, even though the supervisor
-user itself can read it and `nsenter` works. The same failure occurred with and
-without `--userns=keep-id`. Therefore supervisor integration using rootless
-Podman needs a runtime-side change (rootful Podman with a safe service design,
-running Podman inside the workspace user+net namespace, or another setns-based
-launch helper) before `--network=none` can be replaced. Do not claim enforced
-containment in supervisor docs until that wiring is verified end-to-end.
+Rootless Podman re-executes in its own user namespace and cannot open the
+`/proc/<pid>/ns/net` of a sibling user namespace owned by the service user,
+even though the supervisor user itself can read it and `nsenter` works.
+
+The supervisor runtime uses this tested workaround instead:
+
+```
+nsenter --target <holder_pid> --user --net --preserve-credentials \
+  unshare --mount --propagation private \
+  podman ... --network=host ...
+```
+
+- `nsenter` enters the verified holder user+net namespace before Podman starts,
+  so Podman and its containers only ever see the enforced namespace. The
+  holder's `--map-auto` mappings let Podman run rootless with
+  `--userns=keep-id`.
+- `unshare --mount --propagation private` gives Podman a private mount
+  namespace inside the holder user namespace so overlay storage can be made
+  private; without it Podman failed `failed to make mount private`.
+- The wrapper sets the same internal environment Podman uses for its rootless
+  re-exec (`_CONTAINERS_USERNS_CONFIGURED=done`, `_CONTAINERS_ROOTLESS_UID`,
+  `_CONTAINERS_ROOTLESS_GID`) so Podman treats the already-entered holder user
+  namespace as its rootless namespace and does not re-exec into a sibling one.
+  It also uses a private `XDG_RUNTIME_DIR`/`TMPDIR` under the supervised
+  workspace state directory so host add/remove/stop/pause/status operations use
+  the same rootless runtime state. Image storage remains the service user's
+  normal rootless storage so pinned local image IDs are found.
+- Only inside the wrapper is the runtime argument translated from
+  `--network=ns:<path>` to `--network=host`. All fixed isolation flags
+  (`--read-only`, `--cap-drop=ALL`, `no-new-privileges`, seccomp, limits,
+  bind mounts) remain intact. On Podman 6.2.1 the literal
+  `--security-opt=seccomp=default` token is resolved to the installed default
+  profile path (`/usr/share/containers/seccomp.json`) because this Podman
+  version treats the literal word `default` as a filename.
+- Environment is allow-listed/sanitized; the supervisor token is never passed,
+  no shell is used, and any wrapper or Podman failure fails closed with no
+  fallback to host networking.
+
+Real-host verification through the supervisor runtime confirmed: the container
+process shares the holder netns (not the host netns), allowed `10.0.2.2:<port>`
+reaches a host loopback TCP listener, a non-allowed port with a real listener
+is dropped, direct `1.1.1.1:443` is dropped, project bind mounts are writable,
+nftables rules and pasta are active in the namespace, and host-side
+stop/remove lifecycle operations succeed. Host-side `podman exec` is not used
+by the supervisor and was not reliable in testing; the real-host test runs its
+probe as the container's main command.
 
 ## Honest limitations
 
-- Requires unprivileged user namespaces, nftables usable in a user+net
-  namespace, and pasta. Without them `prepare()` raises `NetworkEnforceError`
-  (fail closed).
+- Requires unprivileged user namespaces, subordinate UID/GID mappings
+  (`/etc/subuid`/`/etc/subgid`), nftables usable in a user+net namespace, and
+  pasta. Without them `prepare()` raises `NetworkEnforceError` (fail closed).
 - This enforces traffic for processes that actually run inside the managed
   workspace netns. It does not isolate host processes or containers started
-  without joining that netns. `--network=none` remains safer until the runtime
-  joins the namespace.
+  without joining that netns. `--network=none` remains the supervisor default
+  unless network enforcement is enabled; when enabled, the supervisor uses the
+  tested namespace wrapper and never falls back to host networking.
 - Only IPv4 is configured for the guest (`pasta -4`). nftables uses `inet`
   tables with default drop, so IPv6 egress is dropped (including link-local);
   only `lo` IPv6 is allowed. There is no IPv6 gateway/allowlist support.
@@ -335,9 +386,12 @@ containment in supervisor docs until that wiring is verified end-to-end.
   returns `None` until `prepare()` recreates it.
 - No systemd unit, cgroup ownership, seccomp, or resource limits are provided
   by this package; those remain supervisor/runtime responsibilities.
-- Rootless Podman integration is not functional on the tested host as noted
-  above; this package only provides the namespace path and enforcement inside
-  it.
+- The supervisor's namespace wrapper relies on Podman's internal rootless
+  environment variables (`_CONTAINERS_USERNS_CONFIGURED`,
+  `_CONTAINERS_ROOTLESS_UID`, `_CONTAINERS_ROOTLESS_GID`). Those are tested
+  with rootless Podman 6.2.1 on the development host; a future Podman change to
+  that internal re-exec contract would fail closed rather than fall back to
+  host networking.
 
 ## Tests
 

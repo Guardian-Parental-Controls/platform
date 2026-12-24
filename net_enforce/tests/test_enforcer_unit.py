@@ -163,6 +163,7 @@ def test_prepare_fixed_argv_rules_pasta_reuse_and_cleanup(
         assert unshare_argv[1:] == [
             "--user",
             "--map-root-user",
+            "--map-auto",
             "--net",
             SLEEP,
             "infinity",

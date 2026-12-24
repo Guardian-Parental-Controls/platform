@@ -126,9 +126,11 @@ class RuntimeResult:
     container_name: str
     runtime_kind: str = RUNTIME_KIND
     timed_out_phase: str | None = None
+    isolation_kind: str | None = None
+    network_mode: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "runtime_kind": self.runtime_kind,
             "container_name": self.container_name,
             "exit_code": self.exit_code,
@@ -140,6 +142,11 @@ class RuntimeResult:
             "stdout_truncated": self.stdout_truncated,
             "stderr_truncated": self.stderr_truncated,
         }
+        if self.isolation_kind is not None:
+            result["isolation_kind"] = self.isolation_kind
+        if self.network_mode is not None:
+            result["network_mode"] = self.network_mode
+        return result
 
 
 @dataclass
@@ -207,6 +214,8 @@ class PodmanRuntime:
     """Rootless Podman adapter with fixed containment flags only."""
 
     runtime_kind = RUNTIME_KIND
+    isolation_kind = "os_level_rootless_container_prototype_not_vm"
+    network_mode = "disabled_by_construction"
 
     def __init__(
         self,

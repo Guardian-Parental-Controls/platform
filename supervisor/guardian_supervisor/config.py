@@ -130,6 +130,49 @@ def _closed(a: Path, b: Path) -> bool:
     return a == b or a in b.parents or b in a.parents
 
 
+def _parse_range_size(value, field):
+    if isinstance(value, bool):
+        raise ConfigError(f'{field} must be a positive integer number of subordinate IDs.')
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.isdigit():
+            raise ConfigError(f'{field} must be a positive integer number of subordinate IDs.')
+        value = int(text)
+    if not isinstance(value, int):
+        raise ConfigError(f'{field} must be a positive integer number of subordinate IDs.')
+    if not 1 <= value < 2 ** 32:
+        raise ConfigError(f'{field} must be between 1 and 4294967295.')
+    return value
+
+
+def _private_state_dir(value, field, workspaces_root):
+    if not isinstance(value, (str, os.PathLike)) or not str(value).strip():
+        raise ConfigError(f'{field} is required.')
+    expanded = Path(os.path.expanduser(str(value)))
+    if expanded.is_absolute():
+        try:
+            if os.path.lexists(expanded) and stat.S_ISLNK(expanded.lstat().st_mode):
+                raise ConfigError(f'{field} must not be a symlink.')
+        except OSError as exc:
+            raise ConfigError(f'Could not inspect {field}.') from exc
+    path = _absolute_path(value, field)
+    if _closed(path, workspaces_root):
+        raise ConfigError('host_guard_state_dir must not overlap workspaces_root.')
+    try:
+        exists = os.path.lexists(path)
+    except OSError as exc:
+        raise ConfigError(f'Could not inspect {field}.') from exc
+    if exists:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ConfigError(f'{field} must be a real directory.')
+        if info.st_uid != os.geteuid():
+            raise ConfigError(f'{field} must be owned by the supervisor user.')
+        if info.st_mode & 0o077:
+            raise ConfigError(f'{field} must be private (mode 0700).')
+    return path
+
+
 def read_token_file(path):
     token_path = Path(path)
     try:
@@ -227,6 +270,10 @@ class SupervisorConfig:
     net_gateway_host: str = DEFAULT_NET_GATEWAY_HOST
     net_dns_servers: tuple[str, ...] = ()
     net_enforce_state_dir: Path | None = None
+    host_guard_enabled: bool = False
+    host_guard_state_dir: Path | None = None
+    host_guard_range_size: int = 65536
+    host_guard_cgroup_backend: str = 'auto'
 
     def __post_init__(self):
         if not isinstance(self.workspace_public_id, str) or not PUBLIC_ID_PATTERN.match(self.workspace_public_id):
@@ -313,6 +360,29 @@ class SupervisorConfig:
             net_state_dir = _absolute_path(net_state_dir, 'net_enforce_state_dir')
         object.__setattr__(self, 'net_enforce_state_dir', net_state_dir)
 
+        if not isinstance(self.host_guard_enabled, bool):
+            raise ConfigError('host_guard_enabled must be a boolean.')
+        object.__setattr__(
+            self, 'host_guard_range_size',
+            _parse_range_size(self.host_guard_range_size, 'host_guard_range_size'),
+        )
+        backend = self.host_guard_cgroup_backend
+        if not isinstance(backend, str):
+            raise ConfigError("host_guard_cgroup_backend must be 'auto', 'systemd' or 'cgroup'.")
+        backend = backend.strip().lower()
+        if backend not in {'auto', 'systemd', 'cgroup'}:
+            raise ConfigError("host_guard_cgroup_backend must be 'auto', 'systemd' or 'cgroup'.")
+        object.__setattr__(self, 'host_guard_cgroup_backend', backend)
+        host_guard_state_dir = self.host_guard_state_dir
+        if host_guard_state_dir is None:
+            if self.host_guard_enabled:
+                host_guard_state_dir = state_dir / 'host_guard'
+        else:
+            host_guard_state_dir = _private_state_dir(
+                host_guard_state_dir, 'host_guard_state_dir', workspaces_root,
+            )
+        object.__setattr__(self, 'host_guard_state_dir', host_guard_state_dir)
+
     @classmethod
     def from_values(cls, *, server_url=None, workspace_public_id=None, token=None, token_file=None,
                     state_dir=None, workspaces_root=None, images_file=None, image_trusted_keys_file=None,
@@ -322,6 +392,8 @@ class SupervisorConfig:
                     qemu_path=None, qemu_img_path=None, vm_display_port=None,
                     net_enforce_enabled=None, net_gateway_ports=None, net_gateway_host=None,
                     net_dns_servers=None, net_enforce_state_dir=None,
+                    host_guard_enabled=None, host_guard_state_dir=None,
+                    host_guard_range_size=None, host_guard_cgroup_backend=None,
                     env=None):
         env = os.environ if env is None else env
         server_url = server_url or env.get('GUARDIAN_SUPERVISOR_SERVER_URL')
@@ -363,6 +435,23 @@ class SupervisorConfig:
             raw_dns = env.get('GUARDIAN_SUPERVISOR_NET_DNS_SERVERS')
             net_dns_servers = () if raw_dns in (None, '') else raw_dns
         net_enforce_state_dir = net_enforce_state_dir or env.get('GUARDIAN_SUPERVISOR_NET_ENFORCE_STATE_DIR')
+        if host_guard_enabled is None:
+            raw_host_guard_enabled = env.get('GUARDIAN_SUPERVISOR_HOST_GUARD')
+            host_guard_enabled = (
+                False if raw_host_guard_enabled is None
+                else _parse_bool(raw_host_guard_enabled, 'GUARDIAN_SUPERVISOR_HOST_GUARD')
+            )
+        host_guard_state_dir = (
+            host_guard_state_dir or env.get('GUARDIAN_SUPERVISOR_HOST_GUARD_STATE_DIR')
+        )
+        if host_guard_range_size is None:
+            raw_range_size = env.get('GUARDIAN_SUPERVISOR_HOST_GUARD_RANGE_SIZE')
+            if raw_range_size not in (None, ''):
+                host_guard_range_size = raw_range_size
+        if host_guard_cgroup_backend is None:
+            host_guard_cgroup_backend = (
+                env.get('GUARDIAN_SUPERVISOR_HOST_GUARD_CGROUP_BACKEND') or 'auto'
+            )
         if state_dir is None:
             state_dir = '~/.local/state/guardian-workspace-supervisor'
         if workspaces_root is None:
@@ -406,4 +495,10 @@ class SupervisorConfig:
             net_gateway_host=net_gateway_host,
             net_dns_servers=net_dns_servers,
             net_enforce_state_dir=net_enforce_state_dir or None,
+            host_guard_enabled=host_guard_enabled,
+            host_guard_state_dir=host_guard_state_dir or None,
+            host_guard_range_size=(
+                65536 if host_guard_range_size is None else host_guard_range_size
+            ),
+            host_guard_cgroup_backend=host_guard_cgroup_backend,
         )

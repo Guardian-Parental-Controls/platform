@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .analyzers import AGE_PROFILES
 from .bridge import (
     MAX_ERROR_CHARS,
     ReviewBridgeError,
@@ -156,6 +157,17 @@ class ReviewAnalysisWorker:
         kind = getattr(runtime, "runtime_kind", None)
         return str(kind) if isinstance(kind, str) and kind else RUNTIME_KIND
 
+    def _runtime_failure_metadata(self) -> dict[str, Any]:
+        runtime = getattr(self.service, "runtime", None)
+        metadata: dict[str, Any] = {"runtime_kind": self._runtime_kind()}
+        isolation = getattr(runtime, "isolation_kind", None)
+        if isinstance(isolation, str) and isolation:
+            metadata["isolation"] = isolation
+        network_mode = getattr(runtime, "network_mode", None)
+        if isinstance(network_mode, str) and network_mode:
+            metadata["network"] = network_mode
+        return metadata
+
     def _sanitize_client_message(self, value: Any) -> str:
         text = str(value)
         redact = getattr(self.client, "redact", None)
@@ -220,6 +232,7 @@ class ReviewAnalysisWorker:
         command: Sequence[str] = ("python3", "main.py"),
         timeout: float | None = None,
         static_findings: Sequence[Mapping[str, Any]] | None = None,
+        age_profile: str | None = None,
     ) -> dict[str, Any]:
         review = self.client.get_review(review_ref)
         if not isinstance(review, Mapping):
@@ -259,6 +272,8 @@ class ReviewAnalysisWorker:
                 if not isinstance(static_findings, (str, bytes))
                 else static_findings
             )
+        if age_profile is not None:
+            request_payload["age_profile"] = age_profile
 
         failure_type = ""
         failure_message = ""
@@ -283,7 +298,7 @@ class ReviewAnalysisWorker:
                 failure_message,
                 error_type=failure_type,
                 analyzer_version=ANALYZER_VERSION,
-                metadata={"runtime_kind": self._runtime_kind()},
+                metadata=self._runtime_failure_metadata(),
             )
             summary = self._failure_summary(
                 failure_type, failure_message, attachment
@@ -372,6 +387,15 @@ def build_parser() -> argparse.ArgumentParser:
             "source directory's parent."
         ),
     )
+    parser.add_argument(
+        "--age-profile",
+        choices=sorted(AGE_PROFILES),
+        default=None,
+        help=(
+            "Optional age profile that enables conservative, advisory content "
+            "checks (under8, eight12, teen). Omitted by default."
+        ),
+    )
     return parser
 
 
@@ -451,6 +475,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_dir,
             command=command,
             timeout=args.timeout,
+            age_profile=args.age_profile,
         )
     except ReviewBridgeError as exc:
         message = sanitize_error_message(exc, max_chars=500)

@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import sys
 
 import pytest
@@ -153,28 +155,175 @@ def test_network_prepare_failure_fails_closed_before_launch(tmp_path):
     assert events[-1]['action'] == 'workspace.launch'
 
 
-def test_podman_network_namespace_join_failure_refuses_host_fallback(tmp_path):
-    state = tmp_path / 'podman-state.json'
-    log = tmp_path / 'podman-args.jsonl'
-    script = tmp_path / 'podman'
-    script.write_text(f'''#!{sys.executable}
-import json, sys
+def _write_fake_wrapper_tools(tmp_path):
+    log = tmp_path / 'wrapper-log.jsonl'
+    fail_marker = tmp_path / 'wrapper-fail'
+    podman = tmp_path / 'fake-podman'
+    nsenter = tmp_path / 'fake-nsenter'
+    unshare = tmp_path / 'fake-unshare'
+    common = f'''
+import json, os, sys
 from pathlib import Path
-state = Path({str(state)!r})
-log = Path({str(log)!r})
+def log(prog, args):
+    with Path({str(log)!r}).open('a') as handle:
+        handle.write(json.dumps({{'prog': prog, 'argv': [sys.argv[0], *args], 'env': dict(os.environ)}}) + '\\n')
+'''
+    podman.write_text(f'''#!{sys.executable}
+{common}
 args = sys.argv[1:]
-with log.open('a') as handle:
-    handle.write(json.dumps(args) + '\\n')
+log('podman', args)
 if args[:2] == ['container', 'exists']:
     sys.exit(1)
 if args[:1] == ['run']:
-    print('Error: cannot find specified network namespace path: faccessat {NAMESPACE}: permission denied', file=sys.stderr)
-    sys.exit(125)
-print('unsupported', file=sys.stderr)
+    print('fake-container-id')
+    sys.exit(0)
+if args[:1] == ['rm']:
+    sys.exit(0)
+print('unsupported fake podman command', file=sys.stderr)
 sys.exit(2)
 ''')
-    script.chmod(0o700)
-    runtime = PodmanRuntime(str(script))
+    nsenter.write_text(f'''#!{sys.executable}
+{common}
+args = sys.argv[1:]
+log('nsenter', args)
+if Path({str(fail_marker)!r}).exists():
+    print('fake nsenter wrapper failure', file=sys.stderr)
+    sys.exit(42)
+index = args.index('--preserve-credentials') + 1
+command = args[index:]
+os.execv(command[0], command)
+''')
+    unshare.write_text(f'''#!{sys.executable}
+{common}
+args = sys.argv[1:]
+log('unshare', args)
+if args[:3] != ['--mount', '--propagation', 'private']:
+    print('unexpected unshare wrapper arguments', file=sys.stderr)
+    sys.exit(91)
+command = args[3:]
+os.execv(command[0], command)
+''')
+    for script in (podman, nsenter, unshare):
+        script.chmod(0o700)
+    return podman, nsenter, unshare, log, fail_marker
+
+
+def _wrapper_entries(log):
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+
+
+def test_namespaced_launch_uses_fixed_wrapper_argv_and_sanitized_env(tmp_path, monkeypatch):
+    podman, nsenter, unshare, log, _ = _write_fake_wrapper_tools(tmp_path)
+    runtime_root = tmp_path / 'runtime-state'
+    runtime = PodmanRuntime(
+        str(podman),
+        runtime_root=runtime_root,
+        nsenter_path=str(nsenter),
+        unshare_path=str(unshare),
+    )
+    secret_values = {
+        'GUARDIAN_WORKSPACE_TOKEN': VALID_TOKEN,
+        'SUPERVISOR_TOKEN': 'supervisor-secret',
+        'CONTAINER_HOST': 'unix:///run/user/1000/podman/podman.sock',
+        'DOCKER_HOST': 'tcp://127.0.0.1:2375',
+        'LD_PRELOAD': '/tmp/injected.so',
+        '_CONTAINERS_USERNS_CONFIGURED': 'attacker-value',
+        '_CONTAINERS_ROOTLESS_UID': '0',
+    }
+    for key, value in secret_values.items():
+        monkeypatch.setenv(key, value)
+    spec = WorkspaceSpec(
+        WS_ID, IMAGE, str(tmp_path / 'project'), str(tmp_path / 'env'), 2, 1024,
+        network_namespace=NAMESPACE,
+    )
+    runtime.launch(spec)
+    entries = _wrapper_entries(log)
+    assert [entry['prog'] for entry in entries] == ['podman', 'nsenter', 'unshare', 'podman']
+    rm_entry, nsenter_entry, unshare_entry, run_entry = entries
+    name = f'guardian-ws-{WS_ID}'
+
+    # The initial cleanup talks to host Podman directly, without wrapper-only env.
+    assert rm_entry['argv'][1:] == ['rm', '--force', name]
+    assert rm_entry['env']['XDG_RUNTIME_DIR'] == str(runtime_root / WS_ID / 'run')
+    assert rm_entry['env']['TMPDIR'] == str(runtime_root / WS_ID / 'tmp')
+    assert '_CONTAINERS_USERNS_CONFIGURED' not in rm_entry['env']
+    assert '_CONTAINERS_ROOTLESS_UID' not in rm_entry['env']
+
+    # Wrapper enters holder user+net namespace, then a private mount namespace.
+    assert nsenter_entry['argv'][1:] == [
+        '--target', '4242',
+        '--user',
+        '--net',
+        '--preserve-credentials',
+        str(unshare),
+        '--mount',
+        '--propagation', 'private',
+        str(podman),
+        *run_entry['argv'][1:],
+    ]
+    assert unshare_entry['argv'][1:] == [
+        '--mount',
+        '--propagation', 'private',
+        str(podman),
+        *run_entry['argv'][1:],
+    ]
+
+    # The wrapper simulates rootless Podman with trusted internal env only.
+    for entry in (nsenter_entry, unshare_entry, run_entry):
+        env = entry['env']
+        assert env['XDG_RUNTIME_DIR'] == str(runtime_root / WS_ID / 'run')
+        assert env['TMPDIR'] == str(runtime_root / WS_ID / 'tmp')
+        assert env['_CONTAINERS_USERNS_CONFIGURED'] == 'done'
+        assert env['_CONTAINERS_ROOTLESS_UID'] == str(os.getuid())
+        assert env['_CONTAINERS_ROOTLESS_GID'] == str(os.getgid())
+        for key in secret_values:
+            if key.startswith('_CONTAINERS_'):
+                continue
+            assert key not in env
+        assert VALID_TOKEN not in env.values()
+    run_dir = runtime_root / WS_ID / 'run'
+    tmp_dir = runtime_root / WS_ID / 'tmp'
+    for path in (runtime_root, runtime_root / WS_ID, run_dir, tmp_dir):
+        info = path.lstat()
+        assert stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+        assert info.st_uid == os.geteuid()
+        assert stat.S_IMODE(info.st_mode) == 0o700
+
+    # Podman itself runs inside the namespace with --network=host, keeping every
+    # fixed isolation flag and the private bind mounts intact.
+    podman_args = run_entry['argv'][1:]
+    assert podman_args[0] == 'run'
+    assert podman_args.count('--network=host') == 1
+    assert f'--network=ns:{NAMESPACE}' not in podman_args
+    assert '--network=none' not in podman_args
+    assert '--pull=never' in podman_args
+    assert '--read-only' in podman_args
+    assert '--userns=keep-id' in podman_args
+    assert '--cap-drop=ALL' in podman_args
+    assert '--security-opt=no-new-privileges' in podman_args
+    seccomp_options = [value for value in podman_args if value.startswith('--security-opt=seccomp=')]
+    assert len(seccomp_options) == 1
+    assert seccomp_options[0] != '--security-opt=seccomp=unconfined'
+    assert '--privileged' not in podman_args
+    assert '--device' not in podman_args
+    assert not any('docker.sock' in value or 'podman.sock' in value for value in podman_args)
+    assert podman_args.count('--volume') == 2
+    assert f'{tmp_path / "project"}:/workspace/project:rw,Z' in podman_args
+    assert f'{tmp_path / "env"}:/workspace/env:rw,Z' in podman_args
+    assert podman_args[-1] == IMAGE
+
+
+def test_podman_network_namespace_wrapper_failure_refuses_host_fallback(tmp_path):
+    podman, nsenter, unshare, log, fail_marker = _write_fake_wrapper_tools(tmp_path)
+    fail_marker.write_text('1')
+    runtime = PodmanRuntime(
+        str(podman),
+        runtime_root=tmp_path / 'runtime-state',
+        nsenter_path=str(nsenter),
+        unshare_path=str(unshare),
+    )
     spec = WorkspaceSpec(
         WS_ID, IMAGE, str(tmp_path / 'project'), str(tmp_path / 'env'), 2, 1024,
         network_namespace=NAMESPACE,
@@ -183,10 +332,48 @@ sys.exit(2)
         runtime.launch(spec)
     message = str(excinfo.value)
     assert 'refusing to fall back to host networking' in message
-    lines = [json.loads(line) for line in log.read_text().splitlines()]
-    run = [line for line in lines if line[:1] == ['run']][0]
-    assert f'--network=ns:{NAMESPACE}' in run
-    assert '--network=none' not in run
+    assert 'fake nsenter wrapper failure' in message
+    entries = _wrapper_entries(log)
+    assert [entry['prog'] for entry in entries] == ['podman', 'nsenter']
+    assert entries[0]['argv'][1:] == ['rm', '--force', f'guardian-ws-{WS_ID}']
+    assert entries[1]['argv'][1:6] == [
+        '--target', '4242', '--user', '--net', '--preserve-credentials',
+    ]
+    # Never invoke a direct Podman run (or host networking) on wrapper failure.
+    assert not any(
+        entry['prog'] == 'podman' and entry['argv'][1:2] == ['run']
+        for entry in entries
+    )
+
+
+def test_podman_network_namespace_missing_wrapper_tool_fails_closed(tmp_path):
+    podman, nsenter, unshare, log, _ = _write_fake_wrapper_tools(tmp_path)
+    runtime = PodmanRuntime(
+        str(podman),
+        runtime_root=tmp_path / 'runtime-state',
+        nsenter_path=str(tmp_path / 'missing-nsenter'),
+        unshare_path=str(unshare),
+    )
+    spec = WorkspaceSpec(
+        WS_ID, IMAGE, str(tmp_path / 'project'), str(tmp_path / 'env'), 2, 1024,
+        network_namespace=NAMESPACE,
+    )
+    with pytest.raises(RuntimeFailure) as excinfo:
+        runtime.launch(spec)
+    assert 'refusing to fall back to host networking' in str(excinfo.value)
+    entries = _wrapper_entries(log)
+    assert entries and all(entry['prog'] == 'podman' for entry in entries)
+    assert not any(entry['argv'][1:2] == ['run'] for entry in entries)
+
+
+def test_podman_runtime_refuses_host_network_namespace(tmp_path):
+    runtime = PodmanRuntime('/usr/bin/podman', runtime_root=tmp_path / 'runtime-state')
+    spec = WorkspaceSpec(
+        WS_ID, IMAGE, str(tmp_path / 'project'), str(tmp_path / 'env'), 2, 1024,
+        network_namespace=f'/proc/{os.getpid()}/ns/net',
+    )
+    with pytest.raises(BoundaryError):
+        runtime.build_namespaced_run_argv(spec)
 
 
 def test_vm_profile_never_uses_net_enforcer(tmp_path):
