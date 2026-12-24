@@ -95,9 +95,46 @@ workspace before and after, and adds deterministic contextual notes.
     `--image`, `--timeout`.
   - Prints the JSON result on success, prints a JSON error to stderr and exits
     non-zero (2 validation, 3 runtime/context error) on failure.
+- **Control-plane bridge and one-shot worker** (`bridge.py`, `worker.py`)
+  - `SupervisorReviewClient` is a narrow stdlib HTTP client for
+    `GET /api/workspaces/supervisor/<workspace>/reviews/<review_ref>` and
+    `POST /api/workspaces/supervisor/<workspace>/reviews/<review_ref>/analysis`.
+    It sends a workspace-scoped Bearer token, disables environment proxies and
+    redirects, and allows plain `http` only for loopback development servers
+    (otherwise `https`). Workspace ids must match `ws_<12-32 id chars>`.
+  - Token loading accepts a private mode `0600` regular non-symlink token file
+    (prefix `gws_sup_`, read with `lstat`) or `GUARDIAN_WORKSPACE_TOKEN`.
+    Tokens are redacted from client/worker error text and never logged.
+  - HTTP errors map to `ReviewBridgeError(status, code, transient)`; local
+    validation errors are marked non-transient and network/5xx/429 failures
+    transient.
+  - `build_analysis_payload(result)` projects a runner result into only the
+    keys accepted by `attach_review_analysis` (stdout/stderr and the full
+    source manifest are omitted; only `source_manifest_digest` is sent). Values
+    are bounded to the server limits (4000-char strings, 50 list items, 50
+    object keys, nesting depth, and 32768 serialized chars); optional data is
+    trimmed/omitted in a deterministic order and `metadata.payload_truncated`
+    records when that happened.
+  - `ReviewAnalysisWorker(client, service=None, runtime=None, ...)` fetches a
+    review, refuses action types outside the server's review action allowlist,
+    runs `ReviewRunnerService.analyze` against a local `source_dir` copy,
+    converts the result, attaches it, and returns
+    `{review, analysis_payload, runner_result_summary}`. Configured
+    `allowed_source_root` is enforced before running. Runner/validation
+    failures are attached as a bounded `status="failed"` advisory analysis
+    with a sanitized `<=500`-char observation message rather than leaking raw
+    errors.
+  - CLI `guardian-review-worker` / `python -m guardian_review_runner.worker`
+    takes `--server-url --workspace --token-file --review-id --source-dir
+    [--command "python3 main.py"] [--timeout] [--podman] [--image]
+    [--allowed-source-root]` and prints the JSON summary. It exits `0` when an
+    analysis (including a bounded failed analysis) was attached, `2` for
+    configuration/validation errors, and `1` for bridge/API failures.
 - **Tests** (`review_runner/tests/`)
-  - 91 pytest tests using fake runtimes and a fake `podman` executable; no
-    container engine, network or host code execution is required.
+  - 108 pytest tests using fake runtimes, a fake `podman` executable, fake
+    HTTP openers, and a tiny loopback `ThreadingHTTPServer` recording GET/POST
+    review requests; no container engine, external network or host code
+    execution is required.
 
 ## What is NOT implemented (honest limitations)
 
@@ -123,8 +160,26 @@ workspace before and after, and adds deterministic contextual notes.
   a local image (for example `localhost/guardian-review-runner:latest`) that
   contains `python3`, because `--pull=never` is enforced.
 - **No persistence, queueing, multi-tenancy, rate limiting, TLS, or rotating
-  tokens.** The HTTP server is a loopback skeleton intended for local admin
-  use; authentication is a single optional shared token header.
+  tokens.** The local HTTP skeleton is intended for local admin use; its
+  authentication is a single optional shared token header. The worker is a
+  **one-shot** bridge: there is no daemon loop, review claiming/locking, job
+  queue, retry scheduler, or concurrent worker coordination yet. Operators or
+  an external supervisor must invoke it per review and handle retries using the
+  error's `transient` flag.
+- **No source fetch from the server.** The control plane stores review
+  metadata, decisions and advisory analysis evidence, not the reviewed project
+  source tree. The worker must be invoked with a local copy/source directory of
+  the project being reviewed; it never downloads project files from the server.
+- **Dynamic analysis is advisory only.** The attached payload is evidence for a
+  parent/supervisor and does not change the review's status or outcome. The
+  worker sends no `stdout`/`stderr` and only a manifest digest, not the full
+  source manifest; observations, notes and metadata may be trimmed to fit the
+  server's payload bounds.
+- **Worker transport is not a hardened network client.** It uses stdlib
+  `urllib` with proxy/redirect handlers disabled, a bounded response read and a
+  timeout, but it is not an mTLS/proxy/client-certificate implementation. Plain
+  `http` is intentionally limited to loopback development URLs; use `https`
+  off-host.
 - **No dynamic resource escaping checks beyond Podman flags.** CPU/memory/pids
   limits are passed to the engine and not independently verified from the host.
 - **Contextual layer is template-only.** The provider seam is ready for a
@@ -141,13 +196,15 @@ review_runner/
 ├── guardian_review_runner/
 │   ├── __init__.py
 │   ├── __main__.py
+│   ├── bridge.py
 │   ├── cli.py
 │   ├── contextual.py
 │   ├── http_server.py
 │   ├── runner.py
 │   ├── runtime.py
 │   ├── service.py
-│   └── snapshot.py
+│   ├── snapshot.py
+│   └── worker.py
 └── tests/
     ├── conftest.py
     ├── test_cli.py
@@ -156,7 +213,8 @@ review_runner/
     ├── test_runner.py
     ├── test_runtime.py
     ├── test_service.py
-    └── test_snapshot.py
+    ├── test_snapshot.py
+    └── test_worker.py
 ```
 
 ## Request payload
@@ -245,6 +303,51 @@ PYTHONPATH=review_runner ./server/.venv/bin/python -m guardian_review_runner \
   --workspace-dir ./samples/hello \
   --timeout 20
 ```
+
+## Control-plane worker flow (`bridge.py`, `worker.py`)
+
+The worker connects the local review runner to the workspace supervisor review
+API. It is a prototype one-shot tool, not a daemon:
+
+```bash
+cd platform
+PYTHONPATH=review_runner ./server/.venv/bin/python -m guardian_review_runner.worker \
+  --server-url http://127.0.0.1:5000 \
+  --workspace ws_abcdefghijklmnop \
+  --token-file ~/.local/state/guardian-workspace-supervisor/token \
+  --review-id req-123 \
+  --source-dir /path/to/local/copy/of/project \
+  --command "python3 main.py" \
+  --timeout 20 \
+  --podman /usr/bin/podman \
+  --image localhost/guardian-review-runner:latest \
+  --allowed-source-root /path/to/local/copy
+```
+
+Flow:
+
+1. `GET .../reviews/<review_ref>` fetches review metadata.
+2. The worker verifies `action_type` is one of `export_file`, `share`,
+   `publish`, `project_network_grant`, or `hardware_access`; unsupported
+   actions are refused before running anything.
+3. `ReviewRunnerService.analyze({"source_dir": ..., "command": ...})` runs the
+   existing snapshot + disposable-runtime analysis against the local source
+   directory (within `--allowed-source-root`; it defaults to the source
+   directory's parent in the CLI). The worker never downloads source from the
+   control plane because the server does not store source files for it.
+4. The result is projected into the server's bounded advisory analysis payload
+   (only allowed keys; stdout/stderr/full manifest omitted/truncated).
+5. `POST .../reviews/<review_ref>/analysis` attaches the payload with the
+   workspace Bearer token. A runner/validation failure is attached as
+   `status="failed"` with sanitized observations, so the control plane records
+   the failure as advisory evidence without changing the review outcome.
+
+`--token-file` must be a regular non-symlink file with mode `0600` (extra group
+or world bits are rejected) containing a `gws_sup_...` token; if omitted,
+`GUARDIAN_WORKSPACE_TOKEN_FILE` and then `GUARDIAN_WORKSPACE_TOKEN` are checked.
+`--server-url` and `--workspace` also fall back to
+`GUARDIAN_SUPERVISOR_SERVER_URL` and `GUARDIAN_WORKSPACE_ID`. Plain `http` is
+accepted only for loopback URLs; use `https` for non-loopback servers.
 
 ## Tests
 

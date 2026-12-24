@@ -12,6 +12,7 @@ dependencies = []
 
 [project.scripts]
 guardian-review-runner = "guardian_review_runner.cli:main"
+guardian-review-worker = "guardian_review_runner.worker:main"
 
 [tool.setuptools.packages.find]
 include = ["guardian_review_runner*"]
