@@ -121,7 +121,7 @@
                                     <form action="{{ url_for('toggle_blocklist_source', source_id=source.id) }}" method="POST" class="m-0 border rounded px-2 py-1 bg-body d-flex align-items-center">
                                         {{ csrf_field() }}
                                         <div class="form-check form-switch m-0 d-flex align-items-center gap-1">
-                                            <input class="form-check-input m-0 cursor-pointer" type="checkbox" role="switch" id="switch-{{ source.id }}" name="is_enabled" onchange="this.form.submit()" {% if source.is_enabled %}checked{% endif %} style="width: 2.2em; height: 1.1em;">
+                                            <input class="form-check-input m-0 cursor-pointer" type="checkbox" role="switch" id="switch-{{ source.id }}" name="is_enabled" onchange="this.form.submit()" {% if source.is_enabled %}checked{% endif %} style="width: 2.75em; height: 1.5em;">
                                             <label class="form-check-label small fw-bold cursor-pointer" for="switch-{{ source.id }}">{{ t('pages.restrictions.enforce') }}</label>
                                         </div>
                                     </form>

@@ -37,7 +37,7 @@
                     <ul class="list-unstyled mb-0 d-flex flex-column gap-2">
                         {% for item in protection_summary.attention_items %}
                         <li>
-                            <a href="{{ item.href }}" class="d-flex align-items-center gap-2 text-decoration-none small fw-semibold
+                            <a href="{{ item.href }}" class="d-flex align-items-center gap-2 text-decoration-none small fw-semibold py-1
                                 {% if item.severity == 'warning' %}text-warning-emphasis{% else %}text-body{% endif %}">
                                 <i class="fas fa-chevron-right" style="font-size: 0.65rem;"></i>
                                 {{ item.message }}
@@ -207,7 +207,7 @@
                                         style="font-size: 0.7rem;">
                                         {% if mapping.is_valid %}{{ t('pages.device_detail.verified') }}{% else %}{{ t('pages.device_detail.pending_check') }}{% endif %}
                                     </span>
-                                    <button type="button" class="btn btn-link btn-sm p-0 text-secondary small"
+                                    <button type="button" class="btn btn-link btn-sm py-1 px-0 text-secondary small"
                                         data-bs-toggle="collapse" data-bs-target="#device-mapping-details-{{ mapping.id }}"
                                         aria-expanded="false">
                                         {{ t('pages.device_detail.show_account_details') }}

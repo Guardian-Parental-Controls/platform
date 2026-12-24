@@ -62,14 +62,14 @@
 {% endif %}
 
 {% macro render_user_card(user) %}
-    <div class="col-12 col-md-6 col-lg-4" id="user-container-{{ user.id }}">
+    <div class="col-12 col-md-6 col-xxl-4" id="user-container-{{ user.id }}">
         <div class="card card-outline card-primary shadow-sm h-100" id="user-card-{{ user.id }}">
             <div class="card-header d-flex justify-content-between align-items-center py-3">
                 <div class="d-flex align-items-center gap-2">
                     <span id="status-dot-{{ user.id }}" class="status-dot rounded-circle" style="display: inline-block; width: 10px; height: 10px; background-color: {{ 'var(--guardian-status-connected)' if user.is_online else 'var(--guardian-text-secondary)' }};" title="{{ t('pages.dashboard.agent_online') if user.is_online else t('pages.dashboard.agent_offline') }}"></span>
                     <h2 class="h5 mb-0 fw-bold text-truncate" style="max-width: 180px;" title="{{ user.username }}{% if user.has_multiple_households and user.household_name %} ({{ user.household_name }}){% endif %}">
                         {{ user.username }}{% if user.has_multiple_households and user.household_name %} <small class="text-muted" style="font-size: 0.75rem;">({{ user.household_name }})</small>{% endif %}
-                    </h5>
+                    </h2>
                     {% if user.is_shared %}
                         <span class="badge bg-body-secondary text-primary border" style="font-size: 0.75rem;">{{ t('common.shared') }}</span>
                     {% endif %}
@@ -157,11 +157,11 @@
                         </a>
                     </div>
                     <div class="d-flex flex-wrap gap-2 mb-3 small">
-                        <a href="{{ url_for('ui_dashboard.user_combined_history', user_id=user.id) }}" class="text-secondary text-decoration-none">
+                        <a href="{{ url_for('ui_dashboard.user_combined_history', user_id=user.id) }}" class="text-secondary text-decoration-none d-inline-flex align-items-center py-1">
                             {{ t('pages.dashboard.activity_web_history') }}
                         </a>
-                        <span class="text-secondary" aria-hidden="true">·</span>
-                        <a href="{{ url_for('ui_dashboard.user_online_accounts', user_id=user.id) }}" class="text-secondary text-decoration-none">
+                        <span class="text-secondary align-self-center" aria-hidden="true">·</span>
+                        <a href="{{ url_for('ui_dashboard.user_online_accounts', user_id=user.id) }}" class="text-secondary text-decoration-none d-inline-flex align-items-center py-1">
                             {{ t('pages.dashboard.activity_online_accounts') }}
                         </a>
                     </div>

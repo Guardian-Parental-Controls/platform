@@ -194,7 +194,7 @@
                                                             <span class="badge bg-success small text-white" style="font-size: 0.65rem;">{{ t('pages.restrictions_app.badge_allowed') }}</span>
                                                         {% endif %}
                                                     </div>
-                                                    <code class="small text-muted text-truncate mt-1" style="font-size: 0.7rem;" title="{{ rule.executable_path }}">{{ rule.executable_path }}</code>
+                                                    <code class="small text-muted text-truncate mt-1 d-block" style="font-size: 0.7rem;" title="{{ rule.executable_path }}">{{ rule.executable_path }}</code>
                                                 </div>
                                                 <form action="{{ url_for('ui_apparmor.delete_app_policy_rule', rule_id=rule.id) }}" method="POST" class="m-0 flex-shrink-0">
 
