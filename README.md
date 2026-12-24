@@ -52,4 +52,14 @@ See the [migration guide](https://guardian-parental-controls.github.io/docs/late
 
 ## License
 
-MIT — see `LICENSE`.
+Guardian is **source-available** under the [Noncommercial Source License 1.0
+(NCSL-1.0)](LICENSE.md). Personal and community use, noncommercial education,
+open research, and evaluation are permitted without a fee. Commercial or
+organisational operational use requires a commercial licence from the
+Licensor.
+
+See [LICENSING.md](LICENSING.md) for a plain-language summary and licence
+history, and [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md) for commercial
+licensing. Contributions require acceptance of the [Contributor License
+Agreement (CLA)](CLA.md). Releases published before this licence adoption
+remain available under MIT.
