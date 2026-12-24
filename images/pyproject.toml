@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guardian-images"
+version = "0.2.0"
+description = "Guardian Workspaces curated guest image recipe, offline desktop build pipeline, signed bundles, SBOM and signed catalogue pipeline"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "cryptography>=42.0.0",
+]
+
+[project.scripts]
+guardian-images = "guardian_images.cli:main"
+guardian-images-package = "guardian_images.cli:package_main"
+guardian-images-verify-bundle = "guardian_images.cli:verify_bundle_main"
+guardian-images-load-bundle = "guardian_images.cli:load_bundle_main"
+guardian-images-build-desktop = "guardian_images.cli:build_desktop_main"
+
+[tool.setuptools.packages.find]
+include = ["guardian_images*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

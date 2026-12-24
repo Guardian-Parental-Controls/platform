@@ -1,0 +1,200 @@
+{% extends "_spa_fragment.html" %}
+
+{% block title %}{{ workspace.name }} - {{ t('pages.workspaces.heading') }} - Guardian{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/guardian-workspaces.css', v=server_version) }}">
+{% endblock %}
+
+{% block content %}
+<div class="guardian-page-header">
+    <div class="guardian-page-header__intro">
+        <div class="mb-2">
+            <a href="/workspaces" class="small text-decoration-none">
+                <i class="fas fa-arrow-left me-1"></i> {{ t('pages.workspaces.back_to_list') }}
+            </a>
+        </div>
+        <h1 class="guardian-page-title mb-1">
+            <i class="fas fa-cube text-primary me-1"></i> <span id="wd-title">{{ workspace.name }}</span>
+            <span id="wd-state" class="badge bg-secondary align-middle ms-2">{{ workspace.state }}</span>
+        </h1>
+        <p class="guardian-page-lead mb-0">
+            {{ workspace.managed_user.username }} · {{ workspace.profile.label }}
+        </p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-toggle-advanced" aria-expanded="false" aria-controls="wd-policy-card wd-layers-card wd-backups-card wd-packages-card wd-reviews-card wd-grants-card">
+            <i class="fas fa-sliders me-1"></i> {{ t('pages.workspaces.show_advanced') }}
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-refresh">
+            <i class="fas fa-rotate me-1"></i> {{ t('pages.workspaces.refresh') }}
+        </button>
+    </div>
+</div>
+
+<div id="wd-notice" class="alert d-none" role="alert" aria-live="polite"></div>
+
+<div id="wd-token-panel" class="card border-warning shadow-sm mb-4 d-none">
+    <div class="card-header bg-warning-subtle d-flex align-items-center justify-content-between gap-2">
+        <div>
+            <i class="fas fa-key text-warning me-1"></i>
+            <strong>{{ t('pages.workspaces.token_rotate_heading') }}</strong>
+        </div>
+        <button type="button" class="btn-close" id="wd-token-close" aria-label="{{ t('common.close') }}"></button>
+    </div>
+    <div class="card-body">
+        <p class="small mb-2">{{ t('pages.workspaces.token_rotate_warning') }}</p>
+        <div class="ws-token-row">
+            <code id="wd-token-value" class="ws-token-value"></code>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-token-copy">{{ t('pages.workspaces.copy_token') }}</button>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-overview-card">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h5 class="mb-0"><i class="fas fa-tower-control me-1"></i> {{ t('pages.workspaces.overview_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-overview-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 d-none" id="wd-attention-card">
+        <div class="card shadow-sm border-warning" id="wd-attention-inner">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-bell text-warning me-1"></i> {{ t('pages.workspaces.needs_attention_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-attention-body"></div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-lab-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-flask me-1"></i> {{ t('pages.workspaces.lab_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-lab-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-display-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-display me-1"></i> {{ t('pages.workspaces.display_heading') }}</h5>
+            </div>
+            <div class="card-body">
+                <div id="wd-display-body">
+                    <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+                </div>
+                <div id="wd-display-token-panel" class="alert alert-warning mt-3 mb-0 d-none" role="status">
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                        <div class="fw-semibold"><i class="fas fa-key me-1"></i> {{ t('pages.workspaces.display_token_heading') }}</div>
+                        <button type="button" class="btn-close" id="wd-display-token-close" aria-label="{{ t('common.close') }}"></button>
+                    </div>
+                    <p class="small mb-2">{{ t('pages.workspaces.display_token_warning') }}</p>
+                    <div class="ws-token-row">
+                        <code id="wd-display-token-value" class="ws-token-value"></code>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="wd-display-token-copy">{{ t('pages.workspaces.copy_token') }}</button>
+                    </div>
+                    <div class="small mt-2" id="wd-display-token-expiry"></div>
+                    <div class="small mt-2">{{ t('pages.workspaces.display_token_instructions') }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12">
+        <div class="card shadow-sm" id="wd-audit-card">
+            <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <h5 class="mb-0"><i class="fas fa-clock-rotate-left me-1"></i> {{ t('pages.workspaces.recent_activity_heading') }}</h5>
+                <div class="btn-group btn-group-sm d-none" role="group" aria-label="{{ t('pages.workspaces.summary_mode_aria') }}" id="wd-summary-mode-group" data-ws-advanced>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="automatic">{{ t('pages.workspaces.mode_automatic') }}</button>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="guided">{{ t('pages.workspaces.mode_guided') }}</button>
+                    <button type="button" class="btn btn-outline-secondary" data-summary-mode="technical">{{ t('pages.workspaces.mode_technical') }}</button>
+                </div>
+            </div>
+            <div class="card-body" id="wd-audit-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 d-none" data-ws-advanced>
+        <div class="card shadow-sm" id="wd-policy-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-sliders me-1"></i> {{ t('pages.workspaces.policy_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-policy-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 d-none" data-ws-advanced>
+        <div class="card shadow-sm" id="wd-layers-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-layer-group me-1"></i> {{ t('pages.workspaces.layers_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-layers-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 d-none" data-ws-advanced>
+        <div class="card shadow-sm" id="wd-backups-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-hard-drive me-1"></i> {{ t('pages.workspaces.backups_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-backups-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 d-none" data-ws-advanced>
+        <div class="card shadow-sm" id="wd-packages-card">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h5 class="mb-0"><i class="fas fa-box-open me-1"></i> {{ t('pages.workspaces.packages_heading') }}</h5>
+                <small class="text-secondary">{{ t('pages.workspaces.read_only') }}</small>
+            </div>
+            <div class="card-body" id="wd-packages-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 d-none" data-ws-advanced>
+        <div class="card shadow-sm" id="wd-reviews-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-magnifying-glass-chart me-1"></i> {{ t('pages.workspaces.reviews_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-reviews-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 d-none" data-ws-advanced>
+        <div class="card shadow-sm" id="wd-grants-card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-network-wired me-1"></i> {{ t('pages.workspaces.grants_heading') }}</h5>
+            </div>
+            <div class="card-body" id="wd-grants-body">
+                <div class="text-secondary">{{ t('pages.workspaces.loading') }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="application/json" id="workspace-initial-data">{{ workspace | tojson }}</script>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/guardian-workspaces.js', v=server_version) }}"></script>
+{% endblock %}

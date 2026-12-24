@@ -1,0 +1,119 @@
+{% extends "_spa_fragment.html" %}
+
+{% block title %}{{ t('pages.workspaces.title') }}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/guardian-workspaces.css', v=server_version) }}">
+{% endblock %}
+
+{% block content %}
+<div class="guardian-page-header">
+    <div class="guardian-page-header__intro">
+        <h1 class="guardian-page-title mb-1">
+            <i class="fas fa-cubes-stacked text-primary me-1"></i> {{ t('pages.workspaces.heading') }}
+        </h1>
+        <p class="guardian-page-lead mb-0">{{ t('pages.workspaces.lead') }}</p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="ws-refresh">
+            <i class="fas fa-rotate me-1"></i> {{ t('pages.workspaces.refresh') }}
+        </button>
+        <button type="button" class="btn btn-sm guardian-btn-sage" id="ws-toggle-create" aria-expanded="true" aria-controls="ws-create-card">
+            <i class="fas fa-plus me-1"></i> {{ t('pages.workspaces.new_workspace') }}
+        </button>
+    </div>
+</div>
+
+<div id="ws-notice" class="alert d-none" role="alert" aria-live="polite"></div>
+
+<div id="ws-token-panel" class="card border-warning shadow-sm mb-4 d-none">
+    <div class="card-header bg-warning-subtle d-flex align-items-center gap-2">
+        <i class="fas fa-key text-warning"></i>
+        <strong>{{ t('pages.workspaces.token_heading') }}</strong>
+    </div>
+    <div class="card-body">
+        <p class="mb-2 small">{{ t('pages.workspaces.token_warning') }}</p>
+        <div class="ws-token-row">
+            <code id="ws-token-value" class="ws-token-value"></code>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="ws-token-copy">{{ t('pages.workspaces.copy_token') }}</button>
+        </div>
+        <a href="#" id="ws-token-link" class="btn btn-sm btn-outline-primary mt-3">{{ t('pages.workspaces.open_workspace') }}</a>
+    </div>
+</div>
+
+<div id="ws-create-card" class="card shadow-sm mb-4">
+    <div class="card-header">
+        <h5 class="mb-0">{{ t('pages.workspaces.create_heading') }}</h5>
+    </div>
+    <div class="card-body">
+        <form id="ws-create-form" novalidate>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label for="ws-child" class="form-label">{{ t('pages.workspaces.field_child') }}</label>
+                    <select id="ws-child" class="form-select" required>
+                        <option value="">{{ t('pages.workspaces.choose_child') }}</option>
+                        {% for child in children %}
+                        <option value="{{ child.id }}">{{ child.username }}</option>
+                        {% endfor %}
+                    </select>
+                    {% if not children %}
+                    <div class="form-text text-danger">{{ t('pages.workspaces.no_children') }}</div>
+                    {% endif %}
+                </div>
+                <div class="col-md-4">
+                    <label for="ws-name" class="form-label">{{ t('pages.workspaces.field_name') }}</label>
+                    <input type="text" class="form-control" id="ws-name" maxlength="80" placeholder="{{ t('pages.workspaces.name_placeholder') }}" required>
+                </div>
+                <div class="col-md-4">
+                    <label for="ws-profile" class="form-label">{{ t('pages.workspaces.field_profile') }}</label>
+                    <select id="ws-profile" class="form-select">
+                        {% for profile in profiles %}
+                        <option value="{{ profile.key }}" {% if profile.key == default_profile_key %}selected{% endif %}>{{ profile.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="ws-mode" class="form-label">{{ t('pages.workspaces.field_mode') }}</label>
+                    <select id="ws-mode" class="form-select">
+                        <option value="automatic">{{ t('pages.workspaces.mode_automatic') }}</option>
+                        <option value="guided">{{ t('pages.workspaces.mode_guided') }}</option>
+                        <option value="technical">{{ t('pages.workspaces.mode_technical') }}</option>
+                    </select>
+                </div>
+                <div class="col-md-8">
+                    <label for="ws-note" class="form-label">{{ t('pages.workspaces.field_note') }}</label>
+                    <input type="text" class="form-control" id="ws-note" maxlength="240" placeholder="{{ t('pages.workspaces.note_placeholder') }}">
+                </div>
+                <div class="col-12 d-none" id="ws-lab-confirm-wrap">
+                    <div class="alert alert-warning mb-0">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="ws-lab-confirm">
+                            <label class="form-check-label" for="ws-lab-confirm">{{ t('pages.workspaces.lab_confirm_label') }}</label>
+                        </div>
+                        <div class="form-text">{{ t('pages.workspaces.lab_confirm_help') }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="d-flex align-items-center justify-content-between gap-2 mt-3 flex-wrap">
+                <p class="small text-secondary mb-0">
+                    <i class="fas fa-shield-halved me-1"></i>
+                    {{ t('pages.workspaces.mvp_notice') }}
+                </p>
+                <button type="submit" class="btn guardian-btn-sage" id="ws-create-submit">
+                    <i class="fas fa-plus me-1"></i> {{ t('pages.workspaces.create_submit') }}
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div id="ws-list" class="row g-3">
+    <div class="col-12 text-center text-secondary py-5">
+        <div class="spinner-border spinner-border-sm me-2" role="status"></div>{{ t('pages.workspaces.loading') }}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/guardian-workspaces.js', v=server_version) }}"></script>
+{% endblock %}

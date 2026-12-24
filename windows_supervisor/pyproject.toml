@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guardian-windows-supervisor"
+version = "0.1.0"
+description = "Windows local supervisor for Guardian Workspaces using Hyper-V or hardened WSL2"
+requires-python = ">=3.11"
+dependencies = [
+    "cryptography>=42.0.0",
+]
+
+[project.scripts]
+guardian-windows-supervisor = "guardian_windows_supervisor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["guardian_windows_supervisor*"]
+
+[tool.setuptools.package-data]
+guardian_windows_supervisor = ["scripts/*.ps1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

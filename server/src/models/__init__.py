@@ -66,3 +66,19 @@ from src.models.approval import (
     MappingApprovalSettings,
 )
 from src.models.files import FileJob
+from src.models.workspace import (
+    Workspace,
+    WorkspacePolicyVersion,
+    WorkspacePackageDecision,
+    WorkspacePackageInventory,
+    WorkspaceNetworkGrant,
+    WorkspaceReview,
+    WorkspaceReviewAnnotation,
+    WorkspaceAuditBatch,
+    WorkspaceAuditEvent,
+    WorkspacePolicyLayer,
+    WorkspaceSnapshot,
+    WorkspaceBackupAction,
+    WorkspaceDisplaySession,
+    WorkspaceSecurityLab,
+)

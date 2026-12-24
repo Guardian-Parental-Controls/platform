@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guardian-viewer"
+version = "0.1.0"
+description = "Narrow child-facing viewer for Guardian Workspaces"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+guardian-viewer = "guardian_viewer.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["guardian_viewer*"]
+
+[tool.setuptools.package-data]
+guardian_viewer = ["static/*"]

@@ -341,6 +341,14 @@
                             </a>
                         </li>
 
+                        <li class="nav-item">
+                            <a href="/workspaces" data-spa-nav="/workspaces"
+                                class="nav-link{% if initial_path and initial_path.startswith('/workspaces') %} active{% endif %}">
+                                <i class="nav-icon fas fa-cubes-stacked"></i>
+                                <p>{{ t('nav.workspaces') }}</p>
+                            </a>
+                        </li>
+
                         <li class="nav-header guardian-nav-section-header mt-2">{{ t('nav.system') }}</li>
                         <li class="nav-item">
                             <a href="/settings" data-spa-nav="/settings"

@@ -4,6 +4,7 @@ from src.blueprints.ui import (
     ui_schedule_bp,
     ui_apparmor_bp,
     ui_spa_bp,
+    ui_workspaces_bp,
 )
 from src.blueprints.api import (
     api_devices_bp,
@@ -29,6 +30,8 @@ from src.blueprints.api import (
     api_ai_bp,
     sharing_api_bp,
     api_session_bp,
+    api_workspaces_bp,
+    api_workspace_supervisor_bp,
 )
 from src.blueprints.api_access_requests import bp as api_access_requests_bp
 from src.blueprints.agent_files import agent_files_bp
@@ -40,6 +43,7 @@ __all__ = [
     'ui_schedule_bp',
     'ui_apparmor_bp',
     'ui_spa_bp',
+    'ui_workspaces_bp',
     'api_devices_bp',
     'api_users_bp',
     'api_schedule_bp',
@@ -66,4 +70,6 @@ __all__ = [
     'api_ai_bp',
     'sharing_api_bp',
     'api_session_bp',
+    'api_workspaces_bp',
+    'api_workspace_supervisor_bp',
 ]

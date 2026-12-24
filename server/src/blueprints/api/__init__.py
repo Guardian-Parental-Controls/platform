@@ -23,6 +23,8 @@ from src.blueprints.api.windows_laps import api_windows_laps_bp
 from src.blueprints.api.ai import api_ai_bp
 from src.blueprints.api.sharing_api import sharing_api_bp
 from src.blueprints.api.session import api_session_bp
+from src.blueprints.api.workspaces import api_workspaces_bp
+from src.blueprints.api.workspace_supervisor import api_workspace_supervisor_bp
 
 __all__ = [
     'api_devices_bp',
@@ -49,4 +51,6 @@ __all__ = [
     'api_ai_bp',
     'sharing_api_bp',
     'api_session_bp',
+    'api_workspaces_bp',
+    'api_workspace_supervisor_bp',
 ]

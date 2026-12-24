@@ -1,0 +1,68 @@
+{
+  "profile": "starter",
+  "version": "desktop-1",
+  "base_image": "sha256:cf33000ed7fe347a93ca7846257f344349a2094411537d34033b9743ac2c8589",
+  "packages": [
+    {
+      "name": "dbus-x11",
+      "version": "1.14.10-1",
+      "sha256": "a819b370f9afa0cfca9dbfb80bf959c4c158c09d460c2be397c9c832834a5a1c",
+      "manager": "apt"
+    },
+    {
+      "name": "tigervnc-standalone-server",
+      "version": "1.13.1+dfsg-1",
+      "sha256": "5bd36363fd807685811daf705a76e66260b9c68ad444ba759bd212ee2b7521a2",
+      "manager": "apt"
+    },
+    {
+      "name": "xfce4",
+      "version": "4.18.1-1",
+      "sha256": "a2107a21223810d5675c6509752e90ef7927fdf9a17c1bb6245b44e5fa8d0015",
+      "manager": "apt"
+    },
+    {
+      "name": "xfce4-terminal",
+      "version": "1.0.4-1",
+      "sha256": "60b853d634f6c28067a458927cdda91ade55d9524c5a948b45b71a9fb42fde90",
+      "manager": "apt"
+    }
+  ],
+  "tools": [
+    {"name": "tigervnc", "version": "1.13.1"},
+    {"name": "xfce4", "version": "4.18.1"}
+  ],
+  "entrypoint": ["/usr/bin/startxfce4"],
+  "labels": {
+    "org.guardian.profile": "starter",
+    "org.guardian.recipe": "curated-starter-desktop"
+  },
+  "desktop": {
+    "session": "xfce",
+    "display_server": "x11",
+    "rfb": true,
+    "rfb_package": "tigervnc-standalone-server",
+    "session_command": ["/usr/bin/startxfce4"]
+  },
+  "files": {
+    "etc/guardian/desktop-session.conf": "profile=starter\nsession=xfce\ndisplay_server=x11\nrfb=true\n"
+  },
+  "build": [
+    {
+      "op": "copy",
+      "src": "etc/guardian/desktop-session.conf",
+      "dest": "/etc/guardian/desktop-session.conf"
+    },
+    {
+      "op": "run",
+      "kind": "package-install",
+      "manager": "apt",
+      "packages": [
+        "dbus-x11",
+        "tigervnc-standalone-server",
+        "xfce4",
+        "xfce4-terminal"
+      ]
+    }
+  ]
+}

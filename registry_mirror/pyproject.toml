@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guardian-registry-mirror"
+version = "0.1.0"
+description = "Pull-through OCI/Docker registry mirror with digest and Ed25519 provenance verification for Guardian Workspaces"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=42"]
+
+[project.scripts]
+guardian-registry-mirror = "guardian_registry_mirror.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["guardian_registry_mirror*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+addopts = "-ra"

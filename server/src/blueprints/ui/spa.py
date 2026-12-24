@@ -21,6 +21,8 @@ from src.common.spa_view_builders import (
     build_user_stats_context,
     build_weekly_schedule_context,
     build_weekly_schedule_user_context,
+    build_workspace_detail_context,
+    build_workspaces_context,
 )
 
 ui_spa_bp = Blueprint('ui_spa', __name__)
@@ -67,6 +69,8 @@ def _resolve_fragment(route_path):
         (re.compile(r'^/dashboard/user/(?P<user_id>\d+)/youtube$'), lambda m: build_user_combined_history_context(int(m.group('user_id')))),
         (re.compile(r'^/weekly-schedule$'), lambda: build_weekly_schedule_context()),
         (re.compile(r'^/weekly-schedule/(?P<user_id>\d+)$'), lambda m: build_weekly_schedule_user_context(int(m.group('user_id')))),
+        (re.compile(r'^/workspaces$'), lambda: build_workspaces_context()),
+        (re.compile(r'^/workspaces/(?P<workspace_ref>[^/]+)$'), lambda m: build_workspace_detail_context(m.group('workspace_ref'))),
     ]
 
     for pattern, builder in routes:

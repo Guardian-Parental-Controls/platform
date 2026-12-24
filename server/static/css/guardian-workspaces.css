@@ -1,0 +1,89 @@
+/* Guardian Workspaces parent console */
+.ws-card {
+    border-radius: 0.5rem;
+    transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.ws-card:hover {
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.08) !important;
+    transform: translateY(-1px);
+}
+.ws-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem 1.25rem;
+}
+.ws-kv-label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--bs-secondary-color);
+    margin-bottom: 0.15rem;
+}
+.ws-profile-box {
+    background: var(--bs-tertiary-bg);
+}
+.ws-token-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.ws-token-value {
+    flex: 1 1 18rem;
+    display: block;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.35rem;
+    background: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    word-break: break-all;
+    font-size: 0.82rem;
+}
+.ws-pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.78rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.35rem;
+    background: var(--bs-tertiary-bg);
+    border: 1px solid var(--bs-border-color);
+    max-height: 14rem;
+    overflow: auto;
+    margin: 0;
+}
+.ws-finding {
+    background: var(--bs-body-bg);
+}
+.ws-review-card .card-header {
+    background: var(--bs-tertiary-bg);
+}
+.ws-annotation {
+    border-color: var(--bs-primary-border-subtle) !important;
+}
+.ws-boundary-chip {
+    font-weight: 500;
+    white-space: normal;
+}
+.ws-evidence-id {
+    font-size: 0.7rem;
+    font-weight: 500;
+    white-space: normal;
+    word-break: break-all;
+}
+.ws-resolve-box {
+    border-color: var(--bs-warning-border-subtle) !important;
+}
+#wd-token-panel,
+#wd-display-token-panel {
+    scroll-margin-top: 1rem;
+}
+#wd-layers-body form {
+    background: var(--bs-body-bg);
+}
+@media (max-width: 575.98px) {
+    .ws-token-row .btn {
+        width: 100%;
+    }
+    .ws-kv-grid {
+        grid-template-columns: 1fr;
+    }
+}
