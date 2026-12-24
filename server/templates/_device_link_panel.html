@@ -11,8 +11,8 @@
     <div class="device-link-controls">
         <div class="row g-3 align-items-end device-link-main-row">
             <div class="col-12 {% if mode == 'inline' %}col-md-5{% endif %} device-link-device-col{% if not show_device_picker %} d-none{% endif %}">
-                <label class="form-label fw-bold text-muted small mb-1">{{ t('pages.admin_users.which_device') }}</label>
-                <select class="form-select device-link-device-select" {% if show_device_picker %}required{% endif %}>
+                <label for="{{ panel_id }}-device-select" class="form-label fw-bold text-muted small mb-1">{{ t('pages.admin_users.which_device') }}</label>
+                <select id="{{ panel_id }}-device-select" class="form-select device-link-device-select" {% if show_device_picker %}required{% endif %}>
                     <option value="" disabled selected>{{ t('pages.admin_users.select_device') }}</option>
                     {% for device in approved_devices %}
                     <option value="{{ device.system_id }}"
@@ -26,11 +26,11 @@
                 </select>
             </div>
             <div class="col-12 {% if mode == 'inline' %}col-md-5{% endif %} device-link-account-col">
-                <label class="form-label fw-bold text-muted small mb-1 device-link-account-label">{{ t('pages.admin_users.who_signs_in') }}</label>
-                <select class="form-select device-link-account-select" required>
+                <label for="{{ panel_id }}-account-select" class="form-label fw-bold text-muted small mb-1 device-link-account-label">{{ t('pages.admin_users.who_signs_in') }}</label>
+                <select id="{{ panel_id }}-account-select" class="form-select device-link-account-select" required>
                     <option value="" disabled selected>{{ t('pages.admin_users.select_account') }}</option>
                 </select>
-                <select class="form-select device-link-player-select d-none" disabled aria-hidden="true">
+                <select id="{{ panel_id }}-player-select" class="form-select device-link-player-select d-none" disabled aria-hidden="true" aria-label="{{ t('pages.admin_users.select_player') }}">
                     <option value="" disabled selected>{{ t('pages.admin_users.select_player') }}</option>
                 </select>
             </div>
@@ -43,8 +43,8 @@
         </div>
         <div class="row g-3 device-link-provision-row d-none">
             <div class="col-12 {% if mode == 'inline' %}col-md-6{% endif %} device-link-provision-col">
-                <label class="form-label fw-bold text-muted small mb-1">{{ t('pages.admin_users.profile_provisioning') }}</label>
-                <select class="form-select device-link-provision-select" name="android_profile_type">
+                <label for="{{ panel_id }}-provision-select" class="form-label fw-bold text-muted small mb-1">{{ t('pages.admin_users.profile_provisioning') }}</label>
+                <select id="{{ panel_id }}-provision-select" class="form-select device-link-provision-select" name="android_profile_type">
                     <option value="">{{ t('pages.admin_users.map_to_existing') }}</option>
                     <option value="restricted">{{ t('pages.admin_users.create_restricted_profile') }}</option>
                     <option value="standard">{{ t('pages.admin_users.create_standard_user') }}</option>
@@ -61,13 +61,13 @@
         <div class="collapse mt-2" id="{{ panel_id }}-advanced">
             <div class="border rounded p-3 bg-body-tertiary">
                 <div class="mb-2">
-                    <label class="form-label fw-bold text-muted small">{{ t('pages.admin_users.manual_account') }}</label>
-                    <input type="text" class="form-control form-control-sm device-link-manual-account"
+                    <label for="{{ panel_id }}-manual-account" class="form-label fw-bold text-muted small">{{ t('pages.admin_users.manual_account') }}</label>
+                    <input type="text" id="{{ panel_id }}-manual-account" class="form-control form-control-sm device-link-manual-account"
                         placeholder="{{ t('pages.admin_users.manual_account_placeholder') }}" autocomplete="off">
                 </div>
                 <div>
-                    <label class="form-label fw-bold text-muted small">{{ t('pages.admin_users.advanced_uid') }}</label>
-                    <input type="text" class="form-control form-control-sm device-link-uid-input"
+                    <label for="{{ panel_id }}-uid-input" class="form-label fw-bold text-muted small">{{ t('pages.admin_users.advanced_uid') }}</label>
+                    <input type="text" id="{{ panel_id }}-uid-input" class="form-control form-control-sm device-link-uid-input"
                         placeholder="{{ t('pages.admin_users.uid_placeholder') }}">
                     <div class="form-text">{{ t('pages.admin_users.uid_helper') }}</div>
                 </div>

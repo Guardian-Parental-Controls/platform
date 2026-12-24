@@ -96,7 +96,8 @@ def test_device_detail_has_mobile_tab_sub_rail(auth_client, approved_device):
     html = response.get_data(as_text=True)
     assert 'device-detail-sub-rail' in html
     assert 'device-detail-tabs--mobile' in html
-    assert 'device-detail-top-nav-desktop d-none d-xl-flex' in html
+    assert 'device-detail-top-nav-desktop d-none d-xxl-flex' in html
+    assert 'device-detail-sub-rail d-xxl-none' in html
     assert 'segmented-tab-btn active' not in html
 
 def test_admin_users_mapping_links_to_child_profile(auth_client, approved_device, db_session):

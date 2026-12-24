@@ -9,11 +9,11 @@
 
 .guardian-metric-label {
   display: block;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--guardian-text-nav-header);
+  color: var(--bs-secondary-color);
   margin-bottom: 0.35rem;
 }
 
@@ -47,11 +47,11 @@
 }
 
 .guardian-wizard-section-title {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--guardian-text-nav-header);
+  color: var(--bs-secondary-color);
   margin-bottom: 0.75rem;
 }
 

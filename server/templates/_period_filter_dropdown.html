@@ -2,9 +2,10 @@
 <div class="{{ period_filter_class | default('guardian-period-filter') }} dropdown">
     <button class="btn btn-sm btn-outline-secondary dropdown-toggle guardian-period-filter-btn fw-semibold"
         id="dateFilterDropdown" type="button" data-bs-toggle="dropdown" aria-expanded="false"
-        data-bs-auto-close="outside" aria-label="{{ t(date_filter_i18n_prefix ~ '.select_date_range') }}">
+        data-bs-auto-close="outside">
         <i class="fas fa-calendar-alt text-primary" aria-hidden="true"></i>
         <span class="guardian-period-filter-label" id="current-date-range-label">{{ t(date_filter_i18n_prefix ~ '.last_7_days') }}</span>
+        <span class="visually-hidden">{{ t(date_filter_i18n_prefix ~ '.select_date_range') }}</span>
     </button>
     <div class="dropdown-menu dropdown-menu-end p-3 shadow border guardian-period-filter-menu">
         <h6 class="dropdown-header px-0 mb-2 fw-bold text-secondary">{{ t(date_filter_i18n_prefix ~ '.select_period') }}</h6>

@@ -15,7 +15,7 @@
             <span class="guardian-search-field__icon">
                 <i class="fas fa-search"></i>
             </span>
-            <input type="text" id="restrictions-search" class="form-control rounded-pill py-2" placeholder="{{ t('pages.restrictions.search_placeholder') }}">
+            <input type="search" id="restrictions-search" class="form-control rounded-pill py-2" placeholder="{{ t('pages.restrictions.search_placeholder') }}" aria-label="{{ t('pages.restrictions.search_placeholder') }}">
         </div>
     </div>
 </div>
@@ -44,7 +44,7 @@
                         <div class="bg-success-subtle text-success p-2 rounded d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;">
                             <i class="fas fa-folder-plus fs-5"></i>
                         </div>
-                        <h5 class="mb-0 fw-bold">{{ t('pages.restrictions.create_custom') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold">{{ t('pages.restrictions.create_custom') }}</h2>
                     </div>
                     <div class="card-body">
                         <form action="{{ url_for('create_blocklist_source') }}" method="POST" class="m-0">
@@ -87,10 +87,10 @@
 
             <!-- Active Blocklist Catalog Loop -->
             <div class="col-12">
-                <h4 class="fw-bold mb-3 d-flex align-items-center gap-2">
+                <h2 class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
                     <span>{{ t('pages.restrictions.your_shields') }}</span>
                     <span class="badge bg-secondary" id="restrictions-count-badge" style="font-size: 0.8rem; padding: 0.35rem 0.6rem;">{{ t('pages.restrictions.active_count', count=blocklist_sources|length) }}</span>
-                </h4>
+                </h2>
 
                 <div id="restrictions-cards-container">
                     {% if blocklist_sources %}
@@ -99,7 +99,7 @@
                             <div class="card-header d-flex justify-content-between align-items-center py-3 bg-body-secondary flex-wrap gap-3">
                                 <div>
                                     <div class="d-flex align-items-center gap-2 flex-wrap">
-                                        <h5 class="mb-0 fw-bold">{{ source.name }}</h5>
+                                        <h2 class="h5 mb-0 fw-bold">{{ source.name }}</h2>
                                         <span class="badge bg-secondary fw-bold text-uppercase" style="font-size: 0.7rem;">{{ source.source_type|replace('_', ' ') }}</span>
                                         {% if source.is_enabled %}
                                             <span class="badge bg-success" style="font-size: 0.7rem;">{{ t('pages.restrictions.active') }}</span>
@@ -144,11 +144,11 @@
                                 <form action="{{ url_for('add_blocklist_domain', source_id=source.id) }}" method="POST" class="row g-2 align-items-end mb-3">
                                     {{ csrf_field() }}
                                     <div class="col-12 col-md-9">
-                                        <label class="form-label fw-bold small text-muted text-uppercase mb-1" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.restrictions.add_domain') }}</label>
-                                        <input type="text" name="domain" class="form-control form-control-sm" placeholder="{{ t('tpl.restrictions.eg_redditcom_instagramcom') }}" required>
+                                        <label for="domain-input-{{ source.id }}" class="form-label fw-bold small text-muted text-uppercase mb-1" style="font-size: 0.75rem; letter-spacing: 0.05em;">{{ t('pages.restrictions.add_domain') }}</label>
+                                        <input type="text" id="domain-input-{{ source.id }}" name="domain" class="form-control form-control-sm" placeholder="{{ t('tpl.restrictions.eg_redditcom_instagramcom') }}" required>
                                     </div>
                                     <div class="col-12 col-md-3">
-                                        <button type="submit" class="btn btn-sm btn-secondary fw-bold w-100" style="height: 31px;"><i class="fas fa-plus me-1"></i> {{ t('pages.restrictions.add_domain_btn') }}</button>
+                                        <button type="submit" class="btn btn-sm btn-secondary fw-bold w-100" style="min-height: 36px;"><i class="fas fa-plus me-1" aria-hidden="true"></i> {{ t('pages.restrictions.add_domain_btn') }}</button>
                                     </div>
                                 </form>
 
@@ -160,7 +160,7 @@
                                             <code class="small text-body fw-bold text-truncate" style="max-width: 80%;">{{ domain.domain }}</code>
                                             <form action="{{ url_for('delete_blocklist_domain', source_id=source.id, domain_id=domain.id) }}" method="POST" class="m-0">
                                                 {{ csrf_field() }}
-                                                <button type="submit" class="btn btn-xs btn-outline-danger p-0 d-flex align-items-center justify-content-center" style="width: 20px; height: 20px; font-size: 0.75rem;" title="{{ t('tpl.restrictions.remove_domain_restriction') }}">&times;</button> {# noqa: i18n #}
+                                                <button type="submit" class="btn btn-xs btn-outline-danger p-0 d-flex align-items-center justify-content-center" style="width: 28px; height: 28px; min-width: 28px; min-height: 28px; font-size: 0.85rem;" title="{{ t('tpl.restrictions.remove_domain_restriction') }}" aria-label="{{ t('tpl.restrictions.remove_domain_restriction') }}">&times;</button> {# noqa: i18n #}
                                             </form>
                                         </div>
                                     </div>
@@ -183,7 +183,7 @@
                             <div class="bg-body-secondary text-secondary rounded-circle d-flex align-items-center justify-content-center mx-auto mb-3" style="width: 64px; height: 64px;">
                                 <i class="fas fa-shield-alt fs-3"></i>
                             </div>
-                            <h5 class="fw-bold mb-2">{{ t('pages.restrictions.empty_title') }}</h5>
+                            <h2 class="h5 fw-bold mb-2">{{ t('pages.restrictions.empty_title') }}</h2>
                             <p class="text-secondary mx-auto mb-0" style="max-width: 400px;">{{ t('pages.restrictions.empty_lead') }}</p>
                         </div>
                     {% endif %}
@@ -219,7 +219,7 @@
                                         {% endif %}
                                     </div>
                                     <div>
-                                        <h5 class="mb-0 fw-bold" style="font-size: 1.1rem; letter-spacing: -0.01em;">{{ preset.name }}</h5>
+                                        <h2 class="h5 mb-0 fw-bold" style="font-size: 1.1rem; letter-spacing: -0.01em;">{{ preset.name }}</h2>
                                         <span class="text-secondary small fw-medium">{{ preset.approx_domain_count }}</span>
                                     </div>
                                 </div>
@@ -247,7 +247,7 @@
                                 {{ csrf_field() }}
                                 <input type="hidden" name="preset_id" value="{{ preset.id }}">
                                 
-                                <h6 class="fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.restrictions.apply_to_profiles') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.restrictions.apply_to_profiles') }}</h3>
                                 
                                 <div class="d-flex flex-column gap-2 mb-3">
                                     {% if users %}
@@ -279,7 +279,7 @@
                 {% endfor %}
             {% else %}
                 <div class="card border shadow-sm p-5 text-center bg-body-tertiary">
-                    <h5 class="fw-bold mb-2">{{ t('pages.restrictions.marketplace_empty_title') }}</h5>
+                    <h2 class="h5 fw-bold mb-2">{{ t('pages.restrictions.marketplace_empty_title') }}</h2>
                     <p class="text-secondary mx-auto mb-0" style="max-width: 400px;">{{ t('pages.restrictions.marketplace_empty_lead') }}</p>
                 </div>
             {% endif %}

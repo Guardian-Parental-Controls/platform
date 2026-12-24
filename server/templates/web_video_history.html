@@ -193,7 +193,7 @@
                         <span class="small text-secondary fw-semibold">{{ t('pages.web_video_history.loading_domains') }}</span>
                     </div>
                     <div id="domains-chart-wrapper" style="height: 250px; position: relative; display: none;">
-                        <canvas id="chart-web-domains"></canvas>
+                        <canvas id="chart-web-domains" role="img" aria-label="{{ t('pages.web_video_history.top_domains') }}"></canvas>
                     </div>
                     <div id="domains-chart-empty" class="text-center py-5 text-muted small" style="display: none;">
                         {{ t('pages.web_video_history.no_browsing') }}
@@ -212,7 +212,7 @@
                         <span class="small text-secondary fw-semibold">{{ t('pages.web_video_history.loading_channels') }}</span>
                     </div>
                     <div id="channels-chart-wrapper" style="height: 250px; position: relative; display: none;">
-                        <canvas id="chart-youtube-channels"></canvas>
+                        <canvas id="chart-youtube-channels" role="img" aria-label="{{ t('pages.web_video_history.top_channels') }}"></canvas>
                     </div>
                     <div id="channels-chart-empty" class="text-center py-5 text-muted small" style="display: none;">
                         {{ t('pages.web_video_history.no_channels') }}
@@ -237,11 +237,11 @@
                         <div class="flex-grow-1" style="min-width: 200px;">
                             <div class="input-group input-group-sm">
                                 <span class="input-group-text bg-body-secondary border"><i class="fas fa-search"></i></span>
-                                <input type="text" id="history-search-input" class="form-control" placeholder="{{ t('pages.web_video_history.search_placeholder') }}">
+                                <input type="search" id="history-search-input" class="form-control" placeholder="{{ t('pages.web_video_history.search_placeholder') }}" aria-label="{{ t('pages.web_video_history.search_placeholder') }}">
                             </div>
                         </div>
                         <div style="min-width: 150px;">
-                            <select id="history-type-filter" class="form-select form-select-sm">
+                            <select id="history-type-filter" class="form-select form-select-sm" aria-label="{{ t('pages.web_video_history.filter_all') }}">
                                 <option value="all">{{ t('pages.web_video_history.filter_all') }}</option>
                                 <option value="web">{{ t('pages.web_video_history.filter_web') }}</option>
                                 <option value="youtube">{{ t('pages.web_video_history.filter_youtube') }}</option>

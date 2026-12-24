@@ -6,6 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
     <title>{% block title %}{{ t('shell.title') }}{% endblock %}</title>
     <meta name="description" content="{{ t('shell.meta_description') }}">
 
@@ -155,6 +156,7 @@
 </head>
 
 <body class="layout-fixed sidebar-expand-lg sidebar-mini bg-body-tertiary"{% if session_expires_at %} data-session-expires-at="{{ session_expires_at }}" data-session-warn-seconds="{{ session_warn_seconds }}"{% endif %}>
+    <a class="guardian-skip-link visually-hidden-focusable" href="#main-content">Skip to main content</a>
     <div class="app-wrapper">
         <!-- Top Navbar Header -->
         <nav class="app-header navbar navbar-expand bg-body shadow-sm" aria-label="{{ t('nav.main_navigation') }}">
@@ -184,61 +186,61 @@
 
                 <!-- Alerts + primary actions (grouped on the right) -->
                 <div class="guardian-nav-trailing">
-                    <div class="guardian-nav-alerts d-none d-lg-flex align-items-center" aria-label="{{ t('nav.status_alerts') }}">
-                        <span class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark"
-                            id="navbar-approvals-badge" style="display: none; cursor: pointer;" aria-live="polite"
-                            onclick="location.href='{{ url_for('ui_dashboard.admin_approvals') }}'">
+                    <div class="guardian-nav-alerts d-none d-xl-flex align-items-center" aria-label="{{ t('nav.status_alerts') }}">
+                        <a class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark text-decoration-none"
+                            id="navbar-approvals-badge" style="display: none;" aria-live="polite"
+                            href="{{ url_for('ui_dashboard.admin_approvals') }}">
                             <i class="fas fa-clipboard-check" aria-hidden="true"></i>
                             <span class="guardian-nav-alert-text"><span id="navbar-approvals-count">0</span> {{ t('nav.dialogue') }}</span>
-                        </span>
-                        <span class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white"
-                            id="navbar-task-badge" style="display: none; cursor: pointer;"
-                            onclick="location.href='{{ url_for('settings') }}'">
-                            <span class="task-status-indicator-dot danger"></span>
+                        </a>
+                        <a class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white text-decoration-none"
+                            id="navbar-task-badge" style="display: none;"
+                            href="{{ url_for('settings') }}">
+                            <span class="task-status-indicator-dot danger" aria-hidden="true"></span>
                             <span class="guardian-nav-alert-text">{{ t('nav.tasks_offline') }}</span>
-                        </span>
+                        </a>
                     </div>
                     <div class="guardian-nav-actions">
                         <ul class="navbar-nav flex-row align-items-center">
-                        <li class="nav-item d-lg-none">
-                            <span class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark"
-                                id="navbar-approvals-badge-mobile" style="display: none; cursor: pointer;"
+                        <li class="nav-item d-xl-none">
+                            <a class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark text-decoration-none"
+                                id="navbar-approvals-badge-mobile" style="display: none;"
                                 aria-live="polite"
-                                onclick="location.href='{{ url_for('ui_dashboard.admin_approvals') }}'"
-                                title="{{ t('nav.pending_dialogue') }}">
-                                <i class="fas fa-clipboard-check"></i>
-                            </span>
+                                href="{{ url_for('ui_dashboard.admin_approvals') }}"
+                                aria-label="{{ t('nav.pending_dialogue') }}">
+                                <i class="fas fa-clipboard-check" aria-hidden="true"></i>
+                            </a>
                         </li>
-                        <li class="nav-item d-lg-none">
-                            <span class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white"
-                                id="navbar-task-badge-mobile" style="display: none; cursor: pointer;"
-                                onclick="location.href='{{ url_for('settings') }}'" title="{{ t('nav.tasks_offline_title') }}">
-                                <span class="task-status-indicator-dot danger"></span>
-                            </span>
+                        <li class="nav-item d-xl-none">
+                            <a class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white text-decoration-none"
+                                id="navbar-task-badge-mobile" style="display: none;"
+                                href="{{ url_for('settings') }}" aria-label="{{ t('nav.tasks_offline_title') }}">
+                                <span class="task-status-indicator-dot danger" aria-hidden="true"></span>
+                            </a>
                         </li>
-                        <li class="nav-item d-none d-lg-flex">
+                        <li class="nav-item d-none d-xl-flex">
                             <button type="button" class="btn btn-sm guardian-btn-sage guardian-nav-action-btn"
                                 onclick="openOnboardingWizard()">
-                                <i class="fas fa-plus"></i>
+                                <i class="fas fa-plus" aria-hidden="true"></i>
                                 <span>{{ t('nav.add_device') }}</span>
                             </button>
                         </li>
-                        <li class="nav-item d-none d-lg-flex" id="spa-slot-top-nav-secondary" data-spa-nav-slot="top_nav_secondary">
+                        <li class="nav-item d-none d-xl-flex" id="spa-slot-top-nav-secondary" data-spa-nav-slot="top_nav_secondary">
                             {% if session.get('logged_in') and policy_preset_matrix is defined %}
                             <button type="button" class="btn btn-sm guardian-btn-sage guardian-nav-action-btn"
                                 data-bs-toggle="modal" data-bs-target="#createProfileModal">
-                                <i class="fas fa-user-plus"></i>
+                                <i class="fas fa-user-plus" aria-hidden="true"></i>
                                 <span>{{ t('nav.create_managed_profile') }}</span>
                             </button>
                             {% endif %}
                         </li>
-                        <li class="nav-item d-none d-lg-flex" id="spa-slot-top-nav-extra" data-spa-nav-slot="top_nav_extra" style="display: none;"></li>
+                        <li class="nav-item d-none d-xl-flex" id="spa-slot-top-nav-extra" data-spa-nav-slot="top_nav_extra" style="display: none;"></li>
                         <li class="nav-item" id="spa-slot-top-nav-primary" data-spa-nav-slot="top_nav_primary" style="display: none;"></li>
-                        <li class="nav-item dropdown guardian-nav-actions-menu d-lg-none">
+                        <li class="nav-item dropdown guardian-nav-actions-menu d-xl-none">
                             <button type="button"
                                 class="btn btn-sm btn-outline-secondary guardian-nav-action-btn guardian-nav-actions-trigger"
                                 data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ t('nav.open_actions_menu') }}">
-                                <i class="fas fa-ellipsis-v"></i>
+                                <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
                                 <span class="guardian-nav-actions-trigger-label">{{ t('nav.actions') }}</span>
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end guardian-nav-actions-dropdown shadow border">
@@ -275,8 +277,8 @@
             </div>
 
             <div class="sidebar-wrapper d-flex flex-column justify-content-between">
-                <nav>
-                    <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" role="menu"
+                <nav aria-label="{{ t('nav.main_navigation') }}">
+                    <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview"
                         data-accordion="false">
 
                         <li class="nav-header guardian-nav-section-header">{{ t('nav.main') }}</li>
@@ -412,7 +414,7 @@
         </aside>
 
         <!-- Main Content Area (SPA) -->
-        <main class="app-main">
+        <main class="app-main" id="main-content" tabindex="-1">
             <div class="container-fluid guardian-page-shell px-4 py-4">
                 <div id="session-expiry-banner" class="alert alert-info alert-dismissible shadow-sm mb-3 d-none" role="status">
                     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
@@ -464,8 +466,8 @@
                         <div class="step-node" id="step-node-5">5</div>
                     </div>
 
-                    <div class="text-center mb-3">
-                        <h4 class="fw-bold" id="step-title">{{ t('shell.wizard_step1_title') }}</h4>
+                    <div class="text-center mb-3" aria-live="polite" aria-atomic="true">
+                        <h4 class="fw-bold" id="step-title" tabindex="-1">{{ t('shell.wizard_step1_title') }}</h4>
                         <p class="text-muted small" id="step-subtitle">{{ t('shell.wizard_step1_subtitle') }}</p>
                     </div>
 
@@ -483,39 +485,39 @@
                         {% endif %}
                         <div class="row g-3 justify-content-center">
                             <div class="col-sm-6 col-md-4">
-                                <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('linux')">
-                                    <div class="platform-icon text-primary"><i class="fab fa-linux"></i></div>
+                                <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('linux')">
+                                    <div class="platform-icon text-primary"><i class="fab fa-linux" aria-hidden="true"></i></div>
                                     <h5 class="fw-bold mb-1">{{ t('shell.platform_linux') }}</h5>
                                     <span class="small text-muted">{{ t('shell.platform_linux_hint') }}</span>
-                                </div>
+                                </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('android')">
-                                    <div class="platform-icon text-success"><i class="fab fa-android"></i></div>
+                                <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('android')">
+                                    <div class="platform-icon text-success"><i class="fab fa-android" aria-hidden="true"></i></div>
                                     <h5 class="fw-bold mb-1">{{ t('shell.platform_android') }}</h5>
                                     <span class="small text-muted">{{ t('shell.platform_android_hint') }}</span>
-                                </div>
+                                </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('windows')">
-                                    <div class="platform-icon text-info"><i class="fab fa-windows"></i></div>
+                                <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('windows')">
+                                    <div class="platform-icon text-info"><i class="fab fa-windows" aria-hidden="true"></i></div>
                                     <h5 class="fw-bold mb-1">{{ t('shell.platform_windows') }}</h5>
                                     <span class="small text-muted">{{ t('shell.platform_windows_hint') }}</span>
-                                </div>
+                                </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                 <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('nintendo')">
-                                     <div class="platform-icon text-warning"><i class="fas fa-gamepad"></i></div>
+                                 <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('nintendo')">
+                                     <div class="platform-icon text-warning"><i class="fas fa-gamepad" aria-hidden="true"></i></div>
                                      <h5 class="fw-bold mb-1">{{ t('shell.platform_nintendo') }}</h5>
                                      <span class="small text-muted">{{ t('shell.platform_nintendo_hint') }}</span>
-                                 </div>
+                                 </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                 <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('xbox')">
-                                     <div class="platform-icon text-danger"><i class="fab fa-xbox"></i></div>
+                                 <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('xbox')">
+                                     <div class="platform-icon text-danger"><i class="fab fa-xbox" aria-hidden="true"></i></div>
                                      <h5 class="fw-bold mb-1">{{ t('shell.platform_xbox') }}</h5>
                                      <span class="small text-muted">{{ t('shell.platform_xbox_hint') }}</span>
-                                 </div>
+                                 </button>
                             </div>
                         </div>
                     </div>
@@ -767,7 +769,7 @@
     </div>
 
     <!-- Notification Toast -->
-    <div id="notification-toast" class="notification-toast">
+    <div id="notification-toast" class="notification-toast" role="status" aria-live="polite" aria-atomic="true">
         <div class="toast-content">
             <svg class="toast-icon" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
                 <path
@@ -783,8 +785,8 @@
     <!-- Guardian Inspector Sidebar -->
     <div id="guardian-inspector-sidebar" class="guardian-inspector-sidebar">
         <div class="sidebar-header d-flex justify-content-between align-items-center p-3 border-bottom">
-            <h5 class="mb-0 fw-bold text-slate"><i class="fas fa-search me-2 text-sage"></i>{{ t('tpl.spa_shell.activity_inspector') }}</h5>
-            <button type="button" class="btn-close" id="guardian-inspector-close" aria-label="Close"></button>
+            <h2 class="h5 mb-0 fw-bold text-slate"><i class="fas fa-search me-2 text-sage" aria-hidden="true"></i>{{ t('tpl.spa_shell.activity_inspector') }}</h2>
+            <button type="button" class="btn-close" id="guardian-inspector-close" aria-label="{{ t('common.close') }}"></button>
         </div>
         <div class="sidebar-body p-3">
             <div id="inspector-loading" class="text-center py-5 d-none">
@@ -799,14 +801,14 @@
                 <div class="inspect-card p-3 mb-3 rounded shadow-sm">
                     <div class="d-flex align-items-center mb-2">
                         <span id="inspect-icon-container" class="me-2 fs-4 text-sage"></span>
-                        <h5 id="inspect-title" class="mb-0 fw-bold text-slate word-break-all"></h5>
+                        <h2 id="inspect-title" class="mb-0 fw-bold text-slate word-break-all h5"></h2>
                     </div>
                     <span id="inspect-type-badge" class="badge bg-light text-slate border">Domain</span>
                 </div>
 
                 <!-- Stats Accordion/Section -->
                 <div class="inspect-section mb-3">
-                    <h6 class="fw-bold text-slate mb-2">{{ t('tpl.spa_shell.activity_overview') }}</h6>
+                    <h2 class="h6 fw-bold text-slate mb-2">{{ t('tpl.spa_shell.activity_overview') }}</h2>
                     <div class="row g-2 text-center">
                         <div class="col-6">
                             <div class="bg-light p-2 rounded">
@@ -829,7 +831,7 @@
 
                 <!-- Device Distribution -->
                 <div class="inspect-section mb-3">
-                    <h6 class="fw-bold text-slate mb-2">{{ t('tpl.spa_shell.device_distribution') }}</h6>
+                    <h2 class="h6 fw-bold text-slate mb-2">{{ t('tpl.spa_shell.device_distribution') }}</h2>
                     <div id="inspect-devices-list" class="list-group list-group-flush bg-transparent">
                         <!-- Populated by JS -->
                     </div>
@@ -837,7 +839,7 @@
 
                 <!-- Active Shields / Rules -->
                 <div class="inspect-section mb-3">
-                    <h6 class="fw-bold text-slate mb-2">{{ t('tpl.spa_shell.current_restrictions') }}</h6>
+                    <h2 class="h6 fw-bold text-slate mb-2">{{ t('tpl.spa_shell.current_restrictions') }}</h2>
                     <div id="inspect-restrictions-status" class="alert alert-info py-2 px-3 small mb-0">
                         No active restrictions found.
                     </div>
@@ -1022,10 +1024,18 @@
                     profilePopout.style.width = '17rem';
                 }
 
-                function closeProfilePopout() {
+                function getProfileMenuItems() {
+                    return Array.from(profilePopout.querySelectorAll('[role="menuitem"]'));
+                }
+
+                function closeProfilePopout(returnFocus) {
+                    const wasOpen = !profilePopout.hidden;
                     profilePopout.hidden = true;
                     profileTrigger.setAttribute('aria-expanded', 'false');
                     resetProfilePopoutPosition();
+                    if (wasOpen && returnFocus) {
+                        profileTrigger.focus();
+                    }
                 }
 
                 profileTrigger.addEventListener('click', (event) => {
@@ -1036,8 +1046,47 @@
                     profileTrigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
                     if (willOpen) {
                         positionProfilePopout();
+                        const firstItem = getProfileMenuItems()[0];
+                        if (firstItem) firstItem.focus();
                     } else {
                         resetProfilePopoutPosition();
+                    }
+                });
+
+                profileTrigger.addEventListener('keydown', (event) => {
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        if (profilePopout.hidden) {
+                            profileTrigger.click();
+                        }
+                        const items = getProfileMenuItems();
+                        const target = event.key === 'ArrowUp' ? items[items.length - 1] : items[0];
+                        if (target) target.focus();
+                    }
+                });
+
+                profilePopout.addEventListener('keydown', (event) => {
+                    const items = getProfileMenuItems();
+                    if (!items.length) return;
+                    const index = items.indexOf(document.activeElement);
+                    if (event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        items[(index + 1 + items.length) % items.length].focus();
+                    } else if (event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        items[(index - 1 + items.length) % items.length].focus();
+                    } else if (event.key === 'Home') {
+                        event.preventDefault();
+                        items[0].focus();
+                    } else if (event.key === 'End') {
+                        event.preventDefault();
+                        items[items.length - 1].focus();
+                    } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeProfilePopout(true);
+                    } else if (event.key === 'Tab') {
+                        closeProfilePopout(false);
                     }
                 });
 
@@ -1054,12 +1103,12 @@
                     if (profilePopout.contains(event.target) || profileTrigger.contains(event.target)) {
                         return;
                     }
-                    closeProfilePopout();
+                    closeProfilePopout(false);
                 });
 
                 document.addEventListener('keydown', (event) => {
-                    if (event.key === 'Escape') {
-                        closeProfilePopout();
+                    if (event.key === 'Escape' && !profilePopout.hidden) {
+                        closeProfilePopout(profilePopout.contains(document.activeElement));
                     }
                 });
             }
@@ -1080,7 +1129,16 @@
 
         function openOnboardingWizard() {
             if (!wizardModal) {
-                wizardModal = new bootstrap.Modal(document.getElementById('onboardingWizardModal'));
+                const modalEl = document.getElementById('onboardingWizardModal');
+                wizardModal = new bootstrap.Modal(modalEl);
+                modalEl.addEventListener('shown.bs.modal', () => {
+                    window.setTimeout(() => {
+                        const titleEl = document.getElementById('step-title');
+                        if (titleEl && modalEl.classList.contains('show')) {
+                            titleEl.focus({ preventScroll: true });
+                        }
+                    }, 0);
+                });
             }
             resetWizard();
             wizardModal.show();
@@ -1156,11 +1214,13 @@
             for (let i = 1; i <= 5; i++) {
                 const node = document.getElementById(`step-node-${i}`);
                 node.className = 'step-node';
+                node.removeAttribute('aria-current');
                 if (i < step) {
                     node.classList.add('completed');
-                    node.innerHTML = '<i class="fas fa-check"></i>';
+                    node.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i>';
                 } else if (i === step) {
                     node.classList.add('active');
+                    node.setAttribute('aria-current', 'step');
                     node.innerHTML = i;
                 } else {
                     node.innerHTML = i;
@@ -1169,7 +1229,10 @@
 
             // Hide all panels
             document.querySelectorAll('.wizard-step-panel').forEach(p => p.classList.add('d-none'));
-            document.getElementById(`step-panel-${step}`).classList.remove('d-none');
+            const stepPanel = document.getElementById(`step-panel-${step}`);
+            stepPanel.classList.remove('d-none');
+            stepPanel.setAttribute('role', 'group');
+            stepPanel.setAttribute('aria-labelledby', 'step-title');
 
             // Update title/subtitle
             const titleEl = document.getElementById('step-title');
@@ -1195,6 +1258,11 @@
             } else if (step === 5) {
                 titleEl.textContent = i18n.shell_wizard_step5_title;
                 subtitleEl.textContent = i18n.shell_wizard_step5_subtitle;
+            }
+
+            const modalEl = document.getElementById('onboardingWizardModal');
+            if (modalEl && modalEl.classList.contains('show') && document.activeElement !== titleEl) {
+                titleEl.focus({ preventScroll: true });
             }
         }
 
@@ -1871,7 +1939,7 @@
             </div>
             <div class="guardian-a2hs-banner__actions">
                 <button type="button" class="btn btn-sm guardian-btn-sage" id="guardian-a2hs-install" hidden>{{ t('shell.a2hs_install') }}</button>
-                <button type="button" class="btn btn-sm btn-link text-secondary" id="guardian-a2hs-dismiss" aria-label="{{ t('shell.a2hs_dismiss_aria') }}">{{ t('shell.a2hs_dismiss') }}</button>
+                <button type="button" class="btn btn-sm btn-link text-secondary" id="guardian-a2hs-dismiss">{{ t('shell.a2hs_dismiss') }}</button>
             </div>
         </div>
     </div>

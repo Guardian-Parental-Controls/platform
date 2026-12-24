@@ -18,7 +18,7 @@
             <span class="guardian-search-field__icon">
                 <i class="fas fa-search"></i>
             </span>
-            <input type="text" id="user-search" class="form-control rounded-pill" placeholder="{{ t('pages.admin_users.search_placeholder') }}">
+            <input type="search" id="user-search" class="form-control rounded-pill" placeholder="{{ t('pages.admin_users.search_placeholder') }}" aria-label="{{ t('pages.admin_users.search_placeholder') }}">
         </div>
     </div>
 </div>
@@ -26,7 +26,7 @@
 <div class="row g-4">
     <div class="col-12">
         <div class="d-flex align-items-center justify-content-between mb-3">
-            <h4 class="fw-bold mb-0"><i class="fas fa-link me-2"></i>{{ t('pages.admin_users.link_device_accounts') }}</h4>
+            <h2 class="h4 fw-bold mb-0"><i class="fas fa-link me-2" aria-hidden="true"></i>{{ t('pages.admin_users.link_device_accounts') }}</h2>
             <span class="badge bg-secondary p-2" id="user-count-badge">{{ t('pages.admin_users.active_count', count=users|length) }}</span>
         </div>
 
@@ -44,7 +44,7 @@
                             </div>
                             <div>
                                 <div class="d-flex align-items-center gap-2 flex-wrap">
-                                    <h5 class="mb-0 fw-bold">{{ user.username }}{% if has_multiple_households and user.household %} <small class="text-muted" style="font-size: 0.75rem;">({{ user.household.name }})</small>{% endif %}</h5>
+                                    <h2 class="mb-0 fw-bold h5">{{ user.username }}{% if has_multiple_households and user.household %} <small class="text-muted" style="font-size: 0.75rem;">({{ user.household.name }})</small>{% endif %}</h2>
                                     {% if user.policy_age_bracket and user.policy_maturity_level %}
                                         {% set age_meta = policy_preset_matrix.age_brackets.get(user.policy_age_bracket, {}) %}
                                         {% set mat_meta = policy_preset_matrix.maturity_levels.get(user.policy_maturity_level, {}) %}
@@ -80,9 +80,9 @@
 
                     <div class="card-body p-3">
                         <div class="bg-body-secondary border rounded p-3 mb-3">
-                            <h6 class="fw-bold text-secondary text-uppercase mb-3"
+                            <h2 class="h6 fw-bold text-secondary text-uppercase mb-3"
                                 style="font-size: 0.75rem; letter-spacing: 0.05em;"><i
-                                    class="fas fa-plus-circle me-1"></i>{{ t('pages.admin_users.connect_device') }}</h6>
+                                    class="fas fa-plus-circle me-1"></i>{{ t('pages.admin_users.connect_device') }}</h2>
                             {{ device_link_panel(
                                 panel_id='device-link-' ~ user.id,
                                 mode='inline',
@@ -215,7 +215,7 @@
                         style="width: 64px; height: 64px;">
                         <i class="fas fa-users fs-3"></i>
                     </div>
-                    <h5 class="fw-bold mb-2">{{ t('pages.admin_users.empty_title') }}</h5>
+                    <h2 class="fw-bold mb-2 h5">{{ t('pages.admin_users.empty_title') }}</h2>
                     <p class="text-secondary mx-auto mb-3" style="max-width: 420px;">{{ t('pages.admin_users.empty_lead') }}</p>
                     <button type="button" class="btn guardian-btn-sage fw-bold" data-bs-toggle="modal" data-bs-target="#createProfileModal">
                         <i class="fas fa-plus me-1"></i> {{ t('pages.admin_users.create_managed_profile') }}

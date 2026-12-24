@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
     <title>{{ t('login.title') }}</title>
     <meta name="description" content="{{ t('login.meta_description') }}">
     <!-- Open Graph / Facebook -->
@@ -58,7 +59,7 @@
                     {% if messages %}
                         {% for category, message in messages %}
                             <div class="alert alert-{{ 'danger' if category == 'error' or category == 'danger' else 'warning' if category == 'warning' else 'success' }} alert-dismissible fade show small" role="alert">
-                                <i class="fas {% if category == 'success' %}fa-check-circle{% elif category == 'warning' %}fa-info-circle{% else %}fa-circle-exclamation{% endif %} me-1"></i>
+                                <i class="fas {% if category == 'success' %}fa-check-circle{% elif category == 'warning' %}fa-info-circle{% else %}fa-circle-exclamation{% endif %} me-1" aria-hidden="true"></i>
                                 {{ message }}
                                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('common.close') }}"></button>
                             </div>

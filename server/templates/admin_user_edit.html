@@ -6,21 +6,21 @@
 {% macro profile_settings_tabs(mobile=false) %}
 <div class="segmented-control guardian-nav-segmented-tabs admin-user-edit-tabs{% if mobile %} admin-user-edit-tabs--mobile{% endif %}" role="tablist"
     aria-label="{{ t('pages.admin_user_edit.tab_nav_label') }}">
-    <button type="button" class="segmented-tab-btn active" data-tab-target="#browsing-tab">{{ t('pages.admin_user_edit.tab_browsing') }}</button>
-    <button type="button" class="segmented-tab-btn" data-tab-target="#computer-tab">{{ t('pages.admin_user_edit.tab_computer') }}</button>
-    <button type="button" class="segmented-tab-btn" data-tab-target="#family-tab">{{ t('pages.admin_user_edit.tab_family') }}</button>
-    <button type="button" class="segmented-tab-btn" data-tab-target="#apps-tab">{{ t('pages.admin_user_edit.tab_apps') }}</button>
-    <button type="button" class="segmented-tab-btn" data-tab-target="#share-tab">{{ t('tpl.admin_user_edit.share_profile') }}</button>
+    <button type="button" role="tab" id="profile-tab-{{ 'mobile-' if mobile else '' }}browsing" class="segmented-tab-btn active" data-tab-target="#browsing-tab" aria-controls="browsing-tab" aria-selected="true" tabindex="0">{{ t('pages.admin_user_edit.tab_browsing') }}</button>
+    <button type="button" role="tab" id="profile-tab-{{ 'mobile-' if mobile else '' }}computer" class="segmented-tab-btn" data-tab-target="#computer-tab" aria-controls="computer-tab" aria-selected="false" tabindex="-1">{{ t('pages.admin_user_edit.tab_computer') }}</button>
+    <button type="button" role="tab" id="profile-tab-{{ 'mobile-' if mobile else '' }}family" class="segmented-tab-btn" data-tab-target="#family-tab" aria-controls="family-tab" aria-selected="false" tabindex="-1">{{ t('pages.admin_user_edit.tab_family') }}</button>
+    <button type="button" role="tab" id="profile-tab-{{ 'mobile-' if mobile else '' }}apps" class="segmented-tab-btn" data-tab-target="#apps-tab" aria-controls="apps-tab" aria-selected="false" tabindex="-1">{{ t('pages.admin_user_edit.tab_apps') }}</button>
+    <button type="button" role="tab" id="profile-tab-{{ 'mobile-' if mobile else '' }}share" class="segmented-tab-btn" data-tab-target="#share-tab" aria-controls="share-tab" aria-selected="false" tabindex="-1">{{ t('tpl.admin_user_edit.share_profile') }}</button>
 </div>
 {% endmacro %}
 
 {% block extra_head %}{% endblock %}
 
 {% block top_nav_center %}
-<div class="admin-user-edit-top-nav-desktop d-none d-xl-flex align-items-center gap-2 gap-lg-3 justify-content-center w-100 min-w-0">
+<div class="admin-user-edit-top-nav-desktop d-none d-xxl-flex align-items-center gap-2 gap-lg-3 justify-content-center w-100 min-w-0">
     {{ profile_settings_tabs() }}
     <span class="guardian-status-pill js-blocklist-sync-badge flex-shrink-0" role="status" aria-live="polite">
-        <span class="guardian-status-dot js-blocklist-sync-dot is-unknown"></span>
+        <span class="guardian-status-dot js-blocklist-sync-dot is-unknown" aria-hidden="true"></span>
         <span class="js-blocklist-sync-text">{{ t('pages.admin_user_edit.checking_sync') }}</span>
     </span>
 </div>
@@ -49,7 +49,7 @@
                     {{ user.username[:2]|upper }}
                 </div>
                 <div class="flex-grow-1">
-                    <h4 class="fw-bold mb-1">{{ t('pages.admin_user_edit.child_profile', username=user.username) }}</h4>
+                    <h2 class="h4 fw-bold mb-1">{{ t('pages.admin_user_edit.child_profile', username=user.username) }}</h2>
                     <span class="text-secondary small fw-bold">
                         <i class="fas fa-link me-1"></i>{{ t('pages.admin_user_edit.linked_mappings', count=user.device_mappings|length) }}
                     </span>
@@ -69,14 +69,14 @@
         </div>
     </div>
 
-    <div class="col-12 d-xl-none">
+    <div class="col-12 d-xxl-none">
         <nav class="admin-user-edit-sub-rail" aria-label="{{ t('pages.admin_user_edit.tab_nav_label') }}">
             <div class="admin-user-edit-sub-rail__row">
                 <div class="admin-user-edit-sub-rail__scroll">
                     {{ profile_settings_tabs(mobile=true) }}
                 </div>
                 <span class="guardian-status-pill guardian-status-pill--subrail js-blocklist-sync-badge" role="status" aria-live="polite">
-                    <span class="guardian-status-dot js-blocklist-sync-dot is-unknown"></span>
+                    <span class="guardian-status-dot js-blocklist-sync-dot is-unknown" aria-hidden="true"></span>
                     <span class="js-blocklist-sync-text">{{ t('pages.admin_user_edit.checking_sync') }}</span>
                 </span>
             </div>
@@ -86,7 +86,7 @@
     <div class="col-12">
         <div class="card border shadow-sm guardian-preset-card">
             <div class="card-header py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <h5 class="mb-0 fw-bold"><i class="fas fa-seedling me-2"></i>{{ t('pages.admin_user_edit.safety_baseline') }}</h5>
+                <h2 class="h5 mb-0 fw-bold"><i class="fas fa-seedling me-2"></i>{{ t('pages.admin_user_edit.safety_baseline') }}</h2>
                 <button type="button" class="btn btn-light btn-sm fw-bold" data-bs-toggle="modal" data-bs-target="#policyPresetModal">
                     <i class="fas fa-sliders-h me-1"></i> {{ t('pages.admin_user_edit.recalibrate_baseline') }}
                 </button>
@@ -110,10 +110,10 @@
 <div id="admin-user-edit-root" class="admin-user-edit-panes" data-user-id="{{ user.id }}">
 
     <!-- Browsing tab -->
-    <div id="browsing-tab" class="tab-pane-custom">
+    <div id="browsing-tab" class="tab-pane-custom" role="tabpanel" aria-labelledby="profile-tab-browsing" tabindex="0">
         <div class="card border shadow-sm">
             <div class="card-header guardian-card-header py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <h5 class="mb-0 fw-bold"><i class="fas fa-globe me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.browsing_shields') }}</h5>
+                <h2 class="h5 mb-0 fw-bold"><i class="fas fa-globe me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.browsing_shields') }}</h2>
                 <span class="guardian-autosave-status" id="browsing-tab-status" aria-live="polite"></span>
             </div>
             <div class="card-body p-4">
@@ -143,9 +143,9 @@
                 <form id="curated-shields-form" action="{{ url_for('subscribe_user_marketplace', user_id=user.id) }}" method="POST" class="mb-4" onsubmit="return false;">
                     {{ csrf_field() }}
                     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                        <h6 class="fw-bold mb-0 d-flex align-items-center gap-2 text-dark">
+                        <h3 class="h6 fw-bold mb-0 d-flex align-items-center gap-2 text-dark">
                             <i class="fas fa-store me-2" style="color: var(--guardian-sage);"></i> {{ t('pages.admin_user_edit.curated_shields') }}
-                        </h6>
+                        </h3>
                         <span class="guardian-autosave-status" id="curated-autosave-status" aria-live="polite"></span>
                     </div>
                     <div class="row g-3 mb-0">
@@ -172,9 +172,9 @@
                 <form id="custom-shields-form" action="{{ url_for('update_user_blocklists', user_id=user.id) }}" method="POST" class="border-top pt-4 border-secondary-subtle" onsubmit="return false;">
                     {{ csrf_field() }}
                     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                        <h6 class="fw-bold mb-0 d-flex align-items-center gap-2 text-dark">
+                        <h3 class="h6 fw-bold mb-0 d-flex align-items-center gap-2 text-dark">
                             <i class="fas fa-sliders-h me-2" style="color: var(--guardian-sage);"></i> {{ t('pages.admin_user_edit.custom_shield_lists') }}
-                        </h6>
+                        </h3>
                         <span class="guardian-autosave-status" id="custom-autosave-status" aria-live="polite"></span>
                     </div>
                     <div class="row g-3 mb-3">
@@ -211,7 +211,7 @@
                             {{ t('pages.admin_user_edit.technical_sync_details') }}
                         </button>
                         <div class="collapse" id="account-sync-technical">
-                            <h6 class="text-secondary small fw-bold text-uppercase mb-3" style="font-size: 0.75rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.account_sync_log') }}</h6>
+                            <h3 class="h6 text-secondary small fw-bold text-uppercase mb-3" style="font-size: 0.75rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.account_sync_log') }}</h3>
                              <div class="d-flex flex-column gap-3">
                                  {% for mapping in blocklist_sync_status.mappings %}
                                      <div class="border rounded p-3 bg-body-secondary d-flex flex-column gap-2 mb-2 w-100" id="mapping-card-{{ mapping.mapping_id }}">
@@ -278,10 +278,10 @@
     </div>
 
     <!-- Computer & browser tab -->
-    <div id="computer-tab" class="tab-pane-custom d-none">
+    <div id="computer-tab" class="tab-pane-custom d-none" role="tabpanel" aria-labelledby="profile-tab-computer" tabindex="0">
         <div class="card border shadow-sm" id="browser-boundaries">
             <div class="card-header guardian-card-header py-3">
-                <h5 class="mb-0 fw-bold"><i class="fas fa-desktop me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.computer_browser') }}</h5>
+                <h2 class="h5 mb-0 fw-bold"><i class="fas fa-desktop me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.computer_browser') }}</h2>
             </div>
             <div class="card-body p-4">
                 <p class="text-secondary small fw-medium mb-3">{{ t('pages.admin_user_edit.computer_browser_lead') }}</p>
@@ -302,7 +302,7 @@
                                     </div>
                                 </div>
 
-                                <h6 class="fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.computer_changes') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.computer_changes') }}</h3>
                                 <div class="form-check form-switch mb-2">
                                     <input class="form-check-input linux-install-software" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-install-software-{{ mapping.id }}" {% if linux_policy.install_software_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="linux-install-software-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_install') }}</label>
@@ -335,17 +335,17 @@
                                     <input class="form-check-input linux-snap" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-snap-{{ mapping.id }}" {% if linux_policy.snap_install_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="linux-snap-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_snap') }}</label>
                                 </div>
-                                <h6 class="fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.connectivity') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.connectivity') }}</h3>
                                 <div class="form-check form-switch mb-2">
                                     <input class="form-check-input linux-bluetooth" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-bluetooth-{{ mapping.id }}" {% if linux_policy.bluetooth_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="linux-bluetooth-{{ mapping.id }}">{{ t('pages.admin_user_edit.disable_bluetooth') }}</label>
                                 </div>
-                                <h6 class="fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.terminal_access') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.terminal_access') }}</h3>
                                 <div class="form-check form-switch mb-2">
                                     <input class="form-check-input linux-terminal-access" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-terminal-access-{{ mapping.id }}" {% if linux_policy.terminal_access_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="linux-terminal-access-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_terminal') }}</label>
                                 </div>
-                                <h6 class="fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.network_and_portable_apps') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mt-3 mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.network_and_portable_apps') }}</h3>
                                 <div class="form-check form-switch mb-2">
                                     <input class="form-check-input linux-direct-network-access" type="checkbox" data-mapping-id="{{ mapping.id }}" id="linux-direct-network-access-{{ mapping.id }}" {% if linux_policy.direct_network_access_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="linux-direct-network-access-{{ mapping.id }}">{{ t('pages.admin_user_edit.block_direct_network_access') }}</label>
@@ -379,7 +379,7 @@
                                     </div>
                                 </div>
 
-                                <h6 class="fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.browser_boundaries_sub') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.browser_boundaries_sub') }}</h3>
                                 <div class="form-check form-switch mb-2">
                                     <input class="form-check-input chrome-incognito" type="checkbox" data-mapping-id="{{ mapping.id }}" id="chrome-incognito-{{ mapping.id }}" {% if chrome_opts.incognito_disabled %}checked{% endif %}>
                                     <label class="form-check-label small" for="chrome-incognito-{{ mapping.id }}">{{ t('pages.admin_user_edit.disable_incognito') }}</label>
@@ -427,12 +427,12 @@
     </div>
 
     <!-- Family dialogue tab -->
-    <div id="family-tab" class="tab-pane-custom d-none">
+    <div id="family-tab" class="tab-pane-custom d-none" role="tabpanel" aria-labelledby="profile-tab-family" tabindex="0">
         <div class="row g-4">
             <div class="col-12 col-lg-7">
                 <div class="card border shadow-sm">
                     <div class="card-header guardian-card-header py-3">
-                        <h5 class="mb-0 fw-bold"><i class="fas fa-clipboard-check me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.family_dialogue') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold"><i class="fas fa-clipboard-check me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.family_dialogue') }}</h2>
                     </div>
                     <div class="card-body p-4">
                         <p class="text-secondary small fw-medium mb-3">{{ t('pages.admin_user_edit.family_dialogue_lead') }}</p>
@@ -525,7 +525,7 @@
             <div class="col-12 col-lg-5">
                 <div class="card border shadow-sm" id="guardian-overlay-card">
                     <div class="card-header guardian-card-header py-3 d-flex justify-content-between align-items-center gap-2">
-                        <h5 class="mb-0 fw-bold"><i class="fas fa-shield-alt me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.guardian_overlay') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold"><i class="fas fa-shield-alt me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.guardian_overlay') }}</h2>
                         <span class="guardian-autosave-status" id="overlay-autosave-status" aria-live="polite"></span>
                     </div>
                     <div class="card-body p-4">
@@ -552,12 +552,12 @@
     </div>
 
     <!-- Apps tab -->
-    <div id="apps-tab" class="tab-pane-custom d-none">
+    <div id="apps-tab" class="tab-pane-custom d-none" role="tabpanel" aria-labelledby="profile-tab-apps" tabindex="0">
         <div class="row g-4">
             <div class="col-12 col-lg-6">
                 <div class="card border shadow-sm">
                     <div class="card-header guardian-card-header py-3 d-flex justify-content-between align-items-center gap-2">
-                        <h5 class="mb-0 fw-bold"><i class="fas fa-lock me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.app_routine_locks') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold"><i class="fas fa-lock me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.app_routine_locks') }}</h2>
                         <span class="guardian-autosave-status" id="app-policies-autosave-status" aria-live="polite"></span>
                     </div>
                     <div class="card-body p-4">
@@ -565,7 +565,7 @@
                         <form id="app-policies-form" action="{{ url_for('ui_apparmor.update_user_app_policies', user_id=user.id) }}" method="POST" onsubmit="return false;">
                             {{ csrf_field() }}
                             {% if linux_app_policies %}
-                            <h6 class="fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.linux_policies') }}</h6>
+                            <h3 class="h6 fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.linux_policies') }}</h3>
                             {% if 'linux' not in user_platforms %}
                             <div class="alert alert-warning py-2 small mb-2">{{ t('pages.admin_user_edit.no_linux_device') }}</div>
                             {% endif %}
@@ -585,7 +585,7 @@
                             {% endif %}
 
                             {% if android_app_policies %}
-                            <h6 class="fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.android_policies') }}</h6>
+                            <h3 class="h6 fw-bold small text-muted text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.admin_user_edit.android_policies') }}</h3>
                             {% if 'android' not in user_platforms %}
                             <div class="alert alert-warning py-2 small mb-2">{{ t('pages.admin_user_edit.no_android_device') }}</div>
                             {% endif %}
@@ -618,7 +618,7 @@
             <div class="col-12 col-lg-6">
                 <div class="card border shadow-sm">
                     <div class="card-header guardian-card-header py-3">
-                        <h5 class="mb-0 fw-bold"><i class="fas fa-th me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.installed_apps') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold"><i class="fas fa-th me-2 guardian-section-icon"></i>{{ t('pages.admin_user_edit.installed_apps') }}</h2>
                     </div>
                     <div class="card-body p-3" style="max-height: 520px; overflow-y: auto;">
                         {% if installed_apps %}
@@ -677,13 +677,13 @@
     </div>
 
     <!-- Share tab -->
-    <div id="share-tab" class="tab-pane-custom d-none">
+    <div id="share-tab" class="tab-pane-custom d-none" role="tabpanel" aria-labelledby="profile-tab-share" tabindex="0">
         <div class="row g-4">
             <!-- Active Shares List -->
             <div class="col-12 col-lg-7">
                 <div class="card border shadow-sm">
                     <div class="card-header guardian-card-header py-3">
-                        <h5 class="mb-0 fw-bold"><i class="fas fa-users me-2 guardian-section-icon"></i>{{ t('tpl.admin_user_edit.active_profile_shares') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold"><i class="fas fa-users me-2 guardian-section-icon"></i>{{ t('tpl.admin_user_edit.active_profile_shares') }}</h2>
                     </div>
                     <div class="card-body p-4">
                         <p class="text-secondary small fw-medium mb-3">{{ t('tpl.admin_user_edit.other_parents_or_guardians', username=user.username) }}</p>
@@ -723,7 +723,7 @@
             <div class="col-12 col-lg-5">
                 <div class="card border shadow-sm">
                     <div class="card-header guardian-card-header py-3">
-                        <h5 class="mb-0 fw-bold"><i class="fas fa-user-plus me-2 guardian-section-icon"></i>{{ t('tpl.admin_user_edit.generate_share_invite') }}</h5>
+                        <h2 class="h5 mb-0 fw-bold"><i class="fas fa-user-plus me-2 guardian-section-icon"></i>{{ t('tpl.admin_user_edit.generate_share_invite') }}</h2>
                     </div>
                     <div class="card-body p-4">
                         <p class="text-secondary small fw-medium mb-3">{{ t('tpl.admin_user_edit.invite_a_co_parent_or') }}</p>
@@ -795,7 +795,7 @@
                 {{ csrf_field() }}
                 <div class="modal-header">
                     <div>
-                        <h5 class="modal-title fw-bold mb-1" id="policyPresetModalLabel">{{ t('pages.admin_user_edit.modal_recalibrate') }}</h5>
+                        <h2 class="h5 modal-title fw-bold mb-1" id="policyPresetModalLabel">{{ t('pages.admin_user_edit.modal_recalibrate') }}</h2>
                         <p class="mb-0 small opacity-75">{{ t('pages.admin_user_edit.modal_recalibrate_lead', username=user.username) }}</p>
                     </div>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ t('pages.admin_user_edit.close') }}"></button>

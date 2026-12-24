@@ -340,7 +340,38 @@
         }
 
         window.scrollTo(0, 0);
+
+        if (options.focus === true) {
+            const heading = mainEl.querySelector('h1') || mainEl.querySelector('h2');
+            const focusTarget = heading || mainEl.querySelector('#spa-loading') || document.getElementById('main-content');
+            if (focusTarget) {
+                if (!focusTarget.hasAttribute('tabindex')) {
+                    focusTarget.setAttribute('tabindex', '-1');
+                }
+                focusTarget.focus({ preventScroll: true });
+            }
+            announceRoute(parsed.title || (heading && heading.textContent.trim()) || document.title);
+        }
+
         dispatchPageReady(path);
+    }
+
+    function announceRoute(message) {
+        if (!message) return;
+        let announcer = document.getElementById('spa-route-announcer');
+        if (!announcer) {
+            announcer = document.createElement('div');
+            announcer.id = 'spa-route-announcer';
+            announcer.className = 'visually-hidden';
+            announcer.setAttribute('role', 'status');
+            announcer.setAttribute('aria-live', 'polite');
+            announcer.setAttribute('aria-atomic', 'true');
+            document.body.appendChild(announcer);
+        }
+        announcer.textContent = '';
+        window.setTimeout(() => {
+            announcer.textContent = message;
+        }, 50);
     }
 
     function updateSidebarActive(path) {
@@ -350,6 +381,11 @@
                 || (navPath !== '/dashboard' && path.startsWith(navPath + '/'))
                 || (navPath === '/admin/users' && path === '/admin');
             link.classList.toggle('active', isActive);
+            if (isActive && !link.classList.contains('brand-link')) {
+                link.setAttribute('aria-current', 'page');
+            } else {
+                link.removeAttribute('aria-current');
+            }
         });
     }
 
@@ -384,7 +420,7 @@
             return;
         }
 
-        renderFragment(html, path, { pushState, search });
+        renderFragment(html, path, { pushState, search, focus: true });
     }
 
     function handleClick(event) {

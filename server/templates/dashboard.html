@@ -35,7 +35,7 @@
             <i class="fas fa-shield-alt fs-5"></i>
         </div>
         <div>
-            <h6 class="fw-bold mb-1" style="font-size: 0.95rem;">Set a Safety Baseline Preset</h6>
+            <h2 class="h6 fw-bold mb-1" style="font-size: 0.95rem;">Set a Safety Baseline Preset</h2>
             <p class="mb-0 text-secondary small">
                 The following child profiles do not have an active safety baseline preset:
                 <strong>
@@ -67,11 +67,11 @@
             <div class="card-header d-flex justify-content-between align-items-center py-3">
                 <div class="d-flex align-items-center gap-2">
                     <span id="status-dot-{{ user.id }}" class="status-dot rounded-circle" style="display: inline-block; width: 10px; height: 10px; background-color: {{ 'var(--guardian-status-connected)' if user.is_online else 'var(--guardian-text-secondary)' }};" title="{{ t('pages.dashboard.agent_online') if user.is_online else t('pages.dashboard.agent_offline') }}"></span>
-                    <h5 class="mb-0 fw-bold text-truncate" style="max-width: 180px;" title="{{ user.username }}{% if user.has_multiple_households and user.household_name %} ({{ user.household_name }}){% endif %}">
+                    <h2 class="h5 mb-0 fw-bold text-truncate" style="max-width: 180px;" title="{{ user.username }}{% if user.has_multiple_households and user.household_name %} ({{ user.household_name }}){% endif %}">
                         {{ user.username }}{% if user.has_multiple_households and user.household_name %} <small class="text-muted" style="font-size: 0.75rem;">({{ user.household_name }})</small>{% endif %}
                     </h5>
                     {% if user.is_shared %}
-                        <span class="badge bg-body-secondary text-primary border" style="font-size: 0.65rem;">{{ t('common.shared') }}</span>
+                        <span class="badge bg-body-secondary text-primary border" style="font-size: 0.75rem;">{{ t('common.shared') }}</span>
                     {% endif %}
                 </div>
                 <div class="d-flex flex-column gap-1 align-items-end">
@@ -110,7 +110,7 @@
                                 <i class="fas fa-shield-alt me-1 text-primary"></i>
                                 <strong>{{ age_meta.profile_title or age_meta.label }}</strong> · {{ mat_meta.label }}
                             </span>
-                            <span class="small text-muted" style="font-size: 0.65rem;">Active Preset</span>
+                            <span class="small text-muted" style="font-size: 0.75rem;">Active Preset</span>
                         </div>
                     {% else %}
                         <div class="alert alert-warning p-2 mb-3 small d-flex align-items-center justify-content-between" style="border-left: 3px solid var(--guardian-attention);">
@@ -128,13 +128,13 @@
                     <div class="row g-2 mb-3">
                         <div class="col-6">
                             <div class="bg-body-secondary p-2 rounded text-center border">
-                                <span class="text-secondary small fw-bold text-uppercase d-block mb-1" style="font-size: 0.65rem; letter-spacing: 0.05em;">{{ t('pages.dashboard.routine_left') }}</span>
+                                <span class="text-secondary small fw-bold text-uppercase d-block mb-1" style="font-size: 0.75rem; letter-spacing: 0.05em;">{{ t('pages.dashboard.routine_left') }}</span>
                                 <strong id="time-left-{{ user.id }}" class="fs-5 text-primary d-block lh-1">{{ user.time_left }}</strong>
                             </div>
                         </div>
                         <div class="col-6">
                             <div class="bg-body-secondary p-2 rounded text-center border">
-                                <span class="text-secondary small fw-bold text-uppercase d-block mb-1" style="font-size: 0.65rem; letter-spacing: 0.05em;">{{ t('pages.dashboard.last_checked') }}</span>
+                                <span class="text-secondary small fw-bold text-uppercase d-block mb-1" style="font-size: 0.75rem; letter-spacing: 0.05em;">{{ t('pages.dashboard.last_checked') }}</span>
                                 <strong id="last-updated-{{ user.id }}" class="small text-truncate d-block" style="font-size: 0.8rem; line-height: 1.5;">
                                     {{ user.last_checked_display or t('pages.dashboard.never') }}
                                 </strong>
@@ -169,9 +169,9 @@
 
                 <!-- Weekly Usage Chart -->
                 <div class="border-top pt-3 mt-2">
-                    <h6 class="text-secondary small fw-bold text-uppercase mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ t('pages.dashboard.usage_week') }}</h6>
+                    <h2 class="h6 text-secondary fw-bold text-uppercase mb-2" style="font-size: 0.75rem; letter-spacing: 0.05em;">{{ t('pages.dashboard.usage_week') }}</h2>
                     <div class="chart-container" style="height: 140px; position: relative;">
-                        <canvas id="chart-{{ user.id }}"></canvas>
+                        <canvas id="chart-{{ user.id }}" role="img" aria-label="{{ t('pages.dashboard.usage_week') }} — {{ user.username }}"></canvas>
                     </div>
                 </div>
             </div>
@@ -202,7 +202,7 @@
     {% if has_multiple_households %}
         {% for household_group in users|groupby('household_name') %}
             <div class="col-12 mt-4 mb-2">
-                <h5 class="fw-bold text-uppercase tracking-wider text-secondary border-bottom pb-2 mb-3" style="font-size: 0.85rem; letter-spacing: 0.05em;">
+                <h2 class="h5 fw-bold text-uppercase tracking-wider text-secondary border-bottom pb-2 mb-3" style="font-size: 0.85rem; letter-spacing: 0.05em;">
                     <i class="fas fa-home me-1"></i> {{ household_group.grouper or 'Shared Profiles' }}
                 </h5>
             </div>
@@ -264,7 +264,7 @@
                     <button class="btn btn-outline-secondary px-3" onclick="adjustTime(15)">+15m</button>
                 </div>
                 
-                <div id="modalStatus" class="fw-bold small py-1" style="min-height: 24px; color: var(--bs-secondary-color);"></div>
+                <div id="modalStatus" class="fw-bold small py-1" role="status" aria-live="polite" aria-atomic="true" style="min-height: 24px; color: var(--bs-secondary-color);"></div>
             </div>
             <div class="modal-footer py-2">
                 <button class="btn btn-sm btn-secondary" onclick="closeTimeAdjustModal()">{{ t('common.cancel') }}</button>

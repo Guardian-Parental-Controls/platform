@@ -1,4 +1,4 @@
-    <div id="activity-tab" class="tab-pane-custom d-none">
+    <div id="activity-tab" class="tab-pane-custom d-none" role="tabpanel" aria-labelledby="device-tab-activity" tabindex="0">
         <div class="row g-4">
             
             {% if screenshot_settings is not none and screenshot_settings.enabled %}
@@ -129,7 +129,7 @@
                                     <div class="d-flex align-items-center gap-3 ms-2">
                                         <!-- Playback Speed Control -->
                                         <div class="d-flex align-items-center gap-2">
-                                            <span class="small text-secondary fw-semibold">{{ t('pages.device_detail.speed') }}</span>
+                                            <label for="timeline-speed-select" class="small text-secondary fw-semibold mb-0">{{ t('pages.device_detail.speed') }}</label>
                                             <select id="timeline-speed-select" class="form-select form-select-sm py-0.5 px-2" style="width: auto; font-size: 0.8rem;">
                                                 <option value="1000" selected>1s</option>
                                                 <option value="500">0.5s</option>
@@ -216,16 +216,16 @@
                                                     </div>
                                                     <div class="min-width-0 flex-grow-1" style="min-width: 0;">
                                                         <strong class="d-block text-body text-truncate small">{{ app.application_name }}</strong>
-                                                        <button type="button" class="btn btn-link btn-sm p-0 text-secondary" style="font-size: 0.65rem;"
+                                                        <button type="button" class="btn btn-link btn-sm p-0 text-secondary" style="font-size: 0.75rem;"
                                                                 data-bs-toggle="collapse" data-bs-target="#app-id-{{ mapping.id }}-{{ loop.index }}" aria-expanded="false">
                                                                 {{ t('pages.device_detail.show_app_details') }}
                                                             </button>
                                                             <div class="collapse" id="app-id-{{ mapping.id }}-{{ loop.index }}">
-                                                                <code class="d-block text-secondary text-truncate" style="font-size: 0.65rem;"
+                                                                <code class="d-block text-secondary text-truncate" style="font-size: 0.75rem;"
                                                                     title="{{ app.identifier }}">{{ app.identifier }}</code>
                                                             </div>
                                                         {% if app.version_name %}
-                                                        <span class="text-secondary d-block" style="font-size: 0.65rem;">{{ t('tpl.device_detail.activity.version_v') }}{{ app.version_name }}</span>
+                                                        <span class="text-secondary d-block" style="font-size: 0.75rem;">{{ t('tpl.device_detail.activity.version_v') }}{{ app.version_name }}</span>
                                                         {% endif %}
                                                     </div>
                                                 </div>

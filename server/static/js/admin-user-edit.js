@@ -53,6 +53,40 @@
         }
     }
 
+    function prefersReducedMotion() {
+        return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+
+    function activateProfileTab(targetId, options) {
+        const opts = options || {};
+        const activePane = document.querySelector(targetId);
+        if (!activePane) return false;
+        const tabButtons = document.querySelectorAll('.admin-user-edit-tabs .segmented-tab-btn');
+        const tabPanes = document.querySelectorAll('.admin-user-edit-panes .tab-pane-custom');
+        tabPanes.forEach((pane) => pane.classList.add('d-none'));
+        activePane.classList.remove('d-none');
+        tabButtons.forEach((btn) => {
+            const isActive = btn.getAttribute('data-tab-target') === targetId;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            btn.tabIndex = isActive ? 0 : -1;
+        });
+        const activeMobileBtn = Array.from(tabButtons).find(
+            (btn) => btn.getAttribute('data-tab-target') === targetId && btn.closest('.admin-user-edit-tabs--mobile'),
+        );
+        if (activeMobileBtn) {
+            activeMobileBtn.scrollIntoView({
+                inline: 'nearest',
+                block: 'nearest',
+                behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            });
+        }
+        if (opts.updateHash !== false) {
+            updateTabHash(targetId);
+        }
+        return true;
+    }
+
     function bindTabs() {
         const tabButtons = document.querySelectorAll('.admin-user-edit-tabs .segmented-tab-btn');
         const tabPanes = document.querySelectorAll('.admin-user-edit-panes .tab-pane-custom');
@@ -63,48 +97,41 @@
             tabHashListener = null;
         }
 
-        function switchTab(targetId) {
-            const activePane = document.querySelector(targetId);
-            if (!activePane) return;
-            tabPanes.forEach((pane) => pane.classList.add('d-none'));
-            activePane.classList.remove('d-none');
-            tabButtons.forEach((btn) => {
-                btn.classList.toggle('active', btn.getAttribute('data-tab-target') === targetId);
-            });
-            const activeBtn = Array.from(tabButtons).find(
-                (btn) => btn.getAttribute('data-tab-target') === targetId,
-            );
-            if (activeBtn && activeBtn.closest('.admin-user-edit-tabs--mobile')) {
-                activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
-            }
-        }
-
-        function activateTab(targetId, options) {
-            const opts = options || {};
-            switchTab(targetId);
-            if (opts.updateHash !== false) {
-                updateTabHash(targetId);
-            }
-        }
-
         tabButtons.forEach((btn) => {
             btn.addEventListener('click', (event) => {
                 event.preventDefault();
                 const targetId = btn.getAttribute('data-tab-target');
                 if (targetId) {
-                    activateTab(targetId);
+                    activateProfileTab(targetId);
                 }
+            });
+
+            btn.addEventListener('keydown', (event) => {
+                const key = event.key;
+                if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+                const list = Array.from(btn.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
+                if (!list.length) return;
+                const current = list.indexOf(btn);
+                let nextIndex = current;
+                if (key === 'ArrowRight') nextIndex = (current + 1) % list.length;
+                else if (key === 'ArrowLeft') nextIndex = (current - 1 + list.length) % list.length;
+                else if (key === 'Home') nextIndex = 0;
+                else if (key === 'End') nextIndex = list.length - 1;
+                event.preventDefault();
+                const nextBtn = list[nextIndex];
+                nextBtn.focus();
+                nextBtn.click();
             });
         });
 
         tabHashListener = () => {
             const targetId = tabIdFromHash(window.location.hash) || TAB_TARGETS.browsing;
-            activateTab(targetId, { updateHash: false });
+            activateProfileTab(targetId, { updateHash: false });
         };
         window.addEventListener('hashchange', tabHashListener);
 
         const initialTab = tabIdFromHash(window.location.hash) || TAB_TARGETS.browsing;
-        activateTab(initialTab, { updateHash: !window.location.hash });
+        activateProfileTab(initialTab, { updateHash: !window.location.hash });
         highlightMappingFromQuery();
     }
 
@@ -117,7 +144,7 @@
         );
         if (!card) return;
         card.classList.add('border-primary', 'shadow-sm');
-        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        card.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
     }
 
     function bindInPageTabLinks() {
@@ -127,16 +154,10 @@
                 const targetId = TAB_TARGETS[tabKey];
                 if (!targetId) return;
                 event.preventDefault();
-                const tabButtons = document.querySelectorAll('.admin-user-edit-tabs .segmented-tab-btn');
-                const tabPanes = document.querySelectorAll('.admin-user-edit-panes .tab-pane-custom');
-                if (!tabPanes.length) return;
-                tabPanes.forEach((pane) => pane.classList.add('d-none'));
-                const activePane = document.querySelector(targetId);
-                if (activePane) activePane.classList.remove('d-none');
-                tabButtons.forEach((btn) => {
-                    btn.classList.toggle('active', btn.getAttribute('data-tab-target') === targetId);
-                });
-                updateTabHash(targetId);
+                if (activateProfileTab(targetId)) {
+                    const activePane = document.querySelector(targetId);
+                    if (activePane) activePane.focus();
+                }
             });
         });
     }
@@ -146,8 +167,7 @@
         document.querySelectorAll('.js-blocklist-sync-dot').forEach((dot) => {
             dot.classList.remove(...states);
             dot.classList.add(state);
-            dot.title = label;
-            dot.setAttribute('aria-label', label);
+            dot.setAttribute('aria-hidden', 'true');
         });
         document.querySelectorAll('.js-blocklist-sync-text').forEach((el) => {
             el.textContent = label;

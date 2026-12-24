@@ -15,7 +15,7 @@
             <span class="guardian-search-field__icon">
                 <i class="fas fa-search"></i>
             </span>
-            <input type="text" id="policies-search" class="form-control rounded-pill py-2" placeholder="{{ t('pages.restrictions_app.search_placeholder') }}">
+            <input type="search" id="policies-search" class="form-control rounded-pill py-2" placeholder="{{ t('pages.restrictions_app.search_placeholder') }}" aria-label="{{ t('pages.restrictions_app.search_placeholder') }}">
         </div>
     </div>
 </div>
@@ -28,7 +28,7 @@
                 <div class="bg-success-subtle text-success p-2 rounded d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;">
                     <i class="fas fa-folder-plus fs-5"></i>
                 </div>
-                <h5 class="mb-0 fw-bold">{{ t('pages.restrictions_app.create_profile') }}</h5>
+                <h2 class="h5 mb-0 fw-bold">{{ t('pages.restrictions_app.create_profile') }}</h2>
             </div>
             <div class="card-body">
                 <form action="{{ url_for('ui_apparmor.create_app_policy') }}" method="POST" class="row g-3 align-items-end m-0">
@@ -54,10 +54,10 @@
 
     <!-- Policies Loop -->
     <div class="col-12">
-        <h4 class="fw-bold mb-3 d-flex align-items-center gap-2">
+        <h2 class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
             <span>{{ t('pages.restrictions_app.active_policies') }}</span>
             <span class="badge bg-secondary" id="policies-count-badge" style="font-size: 0.8rem; padding: 0.35rem 0.6rem;">{{ t('pages.restrictions_app.profiles_count', count=policies|length) }}</span>
-        </h4>
+        </h2>
 
         <div id="policies-cards-container">
             {% if policies %}
@@ -66,7 +66,7 @@
                         <div class="card-header d-flex justify-content-between align-items-center py-3 bg-body-secondary flex-wrap gap-3">
                             <div>
                                 <div class="d-flex align-items-center gap-2 flex-wrap">
-                                    <h5 class="mb-0 fw-bold">{{ policy.name }}</h5>
+                                    <h2 class="h5 mb-0 fw-bold">{{ policy.name }}</h2>
                                     {% if policy.platform == 'android' %}
                                         <span class="badge bg-info text-dark fw-bold" style="font-size: 0.7rem;">Android</span>
                                     {% else %}
@@ -95,13 +95,13 @@
                         <div class="card-body bg-body-tertiary">
                             <!-- Rule Adder Form inside policy -->
                             <div class="border rounded p-3 bg-body mb-4 shadow-sm">
-                                <h6 class="fw-bold small text-muted text-uppercase mb-3 border-bottom pb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;"><i class="fas fa-plus me-1 text-primary"></i> {{ t('pages.restrictions_app.add_lock_rule') }}</h6>
+                                <h3 class="h6 fw-bold small text-muted text-uppercase mb-3 border-bottom pb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;"><i class="fas fa-plus me-1 text-primary"></i> {{ t('pages.restrictions_app.add_lock_rule') }}</h3>
                                 <form action="{{ url_for('ui_apparmor.add_app_policy_rule', policy_id=policy.id) }}" method="POST" class="row g-3 align-items-end m-0" data-policy-platform="{{ policy.platform }}">
 
                                 {{ csrf_field() }}                                    {% if policy.platform == 'linux' %}
                                     <div class="col-12 col-sm-6 col-md-4 col-lg-3">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.select_curated') }}</label>
-                                        <select name="curated_app_choice" class="form-select form-select-sm app-picker-{{ policy.id }}" onchange="toggleCustomFields(this, '{{ policy.id }}')">
+                                        <label for="curated-app-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.select_curated') }}</label>
+                                        <select id="curated-app-{{ policy.id }}" name="curated_app_choice" class="form-select form-select-sm app-picker-{{ policy.id }}" onchange="toggleCustomFields(this, '{{ policy.id }}')">
                                             <option value="">{{ t('pages.restrictions_app.custom_executable') }}</option>
                                             {% for option in curated_options %}
                                                 <option value="{{ option.path }}">{{ option.icon }} {{ option.name }}</option>
@@ -110,8 +110,8 @@
                                     </div>
                                     {% endif %}
                                     <div class="col-12 col-sm-6 col-md-4 col-lg-3">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.discovered_apps') }}</label>
-                                        <select name="discovered_app_choice" class="form-select form-select-sm app-picker-{{ policy.id }}" onchange="applyDiscoveredApp(this, '{{ policy.id }}', '{{ policy.platform }}')">
+                                        <label for="discovered-app-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.discovered_apps') }}</label>
+                                        <select id="discovered-app-{{ policy.id }}" name="discovered_app_choice" class="form-select form-select-sm app-picker-{{ policy.id }}" onchange="applyDiscoveredApp(this, '{{ policy.id }}', '{{ policy.platform }}')">
                                             <option value="">{{ t('pages.restrictions_app.select_discovered') }}</option>
                                             {% for app in discovered_apps_by_policy.get(policy.id, []) %}
                                                 <option value="{{ app.match_type }}|{{ app.identifier }}"
@@ -134,31 +134,31 @@
                                         {% endif %}
                                     </div>
                                     <div class="col-12 col-sm-6 col-md-4 col-lg-3 custom-field-{{ policy.id }}">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.app_label') }}</label>
-                                        <input type="text" name="application_name" class="form-control form-control-sm" placeholder="{% if policy.platform == 'android' %}e.g. TikTok{% else %}e.g. Chrome, Steam{% endif %}">
+                                        <label for="app-name-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.app_label') }}</label>
+                                        <input type="text" id="app-name-{{ policy.id }}" name="application_name" class="form-control form-control-sm" placeholder="{% if policy.platform == 'android' %}e.g. TikTok{% else %}e.g. Chrome, Steam{% endif %}">
                                     </div>
                                     {% if policy.platform == 'linux' %}
                                     <div class="col-12 col-sm-6 col-md-4 col-lg-3 custom-field-{{ policy.id }}">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.match_type') }}</label>
-                                        <select name="match_type" class="form-select form-select-sm">
+                                        <label for="match-type-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.match_type') }}</label>
+                                        <select id="match-type-{{ policy.id }}" name="match_type" class="form-select form-select-sm">
                                             <option value="executable">{{ t('pages.restrictions_app.match_executable') }}</option>
                                             <option value="path_pattern">{{ t('pages.restrictions_app.match_path') }}</option>
                                         </select>
                                     </div>
                                     <div class="col-12 col-md-6 custom-field-{{ policy.id }}">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.executable_path') }}</label>
-                                        <input type="text" name="executable_path" class="form-control form-control-sm" placeholder="/usr/bin/name or $HOME/Downloads/**"> {# noqa: i18n #}
+                                        <label for="exec-path-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.executable_path') }}</label>
+                                        <input type="text" id="exec-path-{{ policy.id }}" name="executable_path" class="form-control form-control-sm" placeholder="/usr/bin/name or $HOME/Downloads/**"> {# noqa: i18n #}
                                     </div>
                                     {% else %}
                                     <input type="hidden" name="match_type" value="package">
                                     <div class="col-12 col-md-6 custom-field-{{ policy.id }}">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.package_name') }}</label>
-                                        <input type="text" name="executable_path" class="form-control form-control-sm" placeholder="com.example.app">
+                                        <label for="pkg-name-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.package_name') }}</label>
+                                        <input type="text" id="pkg-name-{{ policy.id }}" name="executable_path" class="form-control form-control-sm" placeholder="com.example.app">
                                     </div>
                                     {% endif %}
                                     <div class="col-12 col-sm-6 col-md-3">
-                                        <label class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.preset_action') }}</label>
-                                        <select name="preset" class="form-select form-select-sm fw-bold">
+                                        <label for="preset-{{ policy.id }}" class="form-label fw-bold small text-muted mb-1" style="font-size: 0.75rem;">{{ t('pages.restrictions_app.preset_action') }}</label>
+                                        <select id="preset-{{ policy.id }}" name="preset" class="form-select form-select-sm fw-bold">
                                             <option value="blocked" class="text-danger fw-bold">
                                                 {% if policy.platform == 'android' %}{{ t('pages.restrictions_app.blocked_android') }}{% else %}{{ t('pages.restrictions_app.blocked_linux') }}{% endif %}
                                             </option>
@@ -198,7 +198,7 @@
                                                 </div>
                                                 <form action="{{ url_for('ui_apparmor.delete_app_policy_rule', rule_id=rule.id) }}" method="POST" class="m-0 flex-shrink-0">
 
-                                                {{ csrf_field() }}                                                    <button type="submit" class="btn btn-xs btn-outline-danger p-0 d-flex align-items-center justify-content-center" style="width: 20px; height: 20px; font-size: 0.75rem;" title="{{ t('tpl.restrictions_app.remove_this_rule') }}">&times;</button> {# noqa: i18n #}
+                                                {{ csrf_field() }}                                                    <button type="submit" class="btn btn-xs btn-outline-danger p-0 d-flex align-items-center justify-content-center" style="width: 28px; height: 28px; min-width: 28px; min-height: 28px; font-size: 0.85rem;" title="{{ t('tpl.restrictions_app.remove_this_rule') }}" aria-label="{{ t('tpl.restrictions_app.remove_this_rule') }}">&times;</button> {# noqa: i18n #}
                                                 </form>
                                             </div>
                                         </div>
@@ -215,7 +215,7 @@
                     <div class="bg-body-secondary text-secondary rounded-circle d-flex align-items-center justify-content-center mx-auto mb-3" style="width: 64px; height: 64px;">
                         <i class="fas fa-lock fs-3"></i>
                     </div>
-                    <h5 class="fw-bold mb-2">{{ t('pages.restrictions_app.empty_title') }}</h5>
+                    <h2 class="h5 fw-bold mb-2">{{ t('pages.restrictions_app.empty_title') }}</h2>
                     <p class="text-secondary mx-auto mb-0" style="max-width: 400px;">{{ t('pages.restrictions_app.empty_lead') }}</p>
                 </div>
             {% endif %}

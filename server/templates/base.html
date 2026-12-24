@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="light">
+<html lang="{{ locale }}" data-bs-theme="light">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
     <title>{% block title %}{{ t('shell.title') }}{% endblock %}</title>
     <meta name="description"
         content="Guardian Family Safety console. Calm routines, browsing shields, and family dialogue for your household.">
@@ -142,6 +143,7 @@
 </head>
 
 <body class="layout-fixed sidebar-expand-lg sidebar-mini bg-body-tertiary"{% if session_expires_at %} data-session-expires-at="{{ session_expires_at }}" data-session-warn-seconds="{{ session_warn_seconds }}"{% endif %}>
+    <a class="guardian-skip-link visually-hidden-focusable" href="#main-content">Skip to main content</a>
     <div class="app-wrapper">
         <!-- Top Navbar Header -->
         <nav class="app-header navbar navbar-expand bg-body shadow-sm" aria-label="{{ t('nav.main_navigation') }}">
@@ -172,52 +174,52 @@
 
                 <!-- Alerts + primary actions (grouped on the right) -->
                 <div class="guardian-nav-trailing">
-                    <div class="guardian-nav-alerts d-none d-lg-flex align-items-center" aria-label="{{ t('nav.status_alerts') }}">
-                        <span class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark"
-                            id="navbar-approvals-badge" style="display: none; cursor: pointer;" aria-live="polite"
-                            onclick="location.href='{{ url_for('ui_dashboard.admin_approvals') }}'">
+                    <div class="guardian-nav-alerts d-none d-xl-flex align-items-center" aria-label="{{ t('nav.status_alerts') }}">
+                        <a class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark text-decoration-none"
+                            id="navbar-approvals-badge" style="display: none;" aria-live="polite"
+                            href="{{ url_for('ui_dashboard.admin_approvals') }}">
                             <i class="fas fa-clipboard-check" aria-hidden="true"></i>
                             <span class="guardian-nav-alert-text"><span id="navbar-approvals-count">0</span> {{ t('nav.dialogue') }}</span>
-                        </span>
-                        <span class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white"
-                            id="navbar-task-badge" style="display: none; cursor: pointer;"
-                            onclick="location.href='{{ url_for('settings') }}'">
-                            <span class="task-status-indicator-dot danger"></span>
+                        </a>
+                        <a class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white text-decoration-none"
+                            id="navbar-task-badge" style="display: none;"
+                            href="{{ url_for('settings') }}">
+                            <span class="task-status-indicator-dot danger" aria-hidden="true"></span>
                             <span class="guardian-nav-alert-text">{{ t('nav.tasks_offline') }}</span>
-                        </span>
+                        </a>
                     </div>
                     <div class="guardian-nav-actions">
                         <ul class="navbar-nav flex-row align-items-center">
-                        <li class="nav-item d-lg-none">
-                            <span class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark"
-                                id="navbar-approvals-badge-mobile" style="display: none; cursor: pointer;"
+                        <li class="nav-item d-xl-none">
+                            <a class="guardian-nav-alert-badge badge rounded-pill bg-warning text-dark text-decoration-none"
+                                id="navbar-approvals-badge-mobile" style="display: none;"
                                 aria-live="polite"
-                                onclick="location.href='{{ url_for('ui_dashboard.admin_approvals') }}'"
-                                title="{{ t('nav.pending_dialogue') }}">
-                                <i class="fas fa-clipboard-check"></i>
-                            </span>
+                                href="{{ url_for('ui_dashboard.admin_approvals') }}"
+                                aria-label="{{ t('nav.pending_dialogue') }}">
+                                <i class="fas fa-clipboard-check" aria-hidden="true"></i>
+                            </a>
                         </li>
-                        <li class="nav-item d-lg-none">
-                            <span class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white"
-                                id="navbar-task-badge-mobile" style="display: none; cursor: pointer;"
-                                onclick="location.href='{{ url_for('settings') }}'" title="{{ t('nav.tasks_offline_title') }}">
-                                <span class="task-status-indicator-dot danger"></span>
-                            </span>
+                        <li class="nav-item d-xl-none">
+                            <a class="guardian-nav-alert-badge badge rounded-pill bg-danger text-white text-decoration-none"
+                                id="navbar-task-badge-mobile" style="display: none;"
+                                href="{{ url_for('settings') }}" aria-label="{{ t('nav.tasks_offline_title') }}">
+                                <span class="task-status-indicator-dot danger" aria-hidden="true"></span>
+                            </a>
                         </li>
-                        <li class="nav-item d-none d-lg-flex">
+                        <li class="nav-item d-none d-xl-flex">
                             <button type="button" class="btn btn-sm guardian-btn-sage guardian-nav-action-btn"
                                 onclick="openOnboardingWizard()">
-                                <i class="fas fa-plus"></i>
+                                <i class="fas fa-plus" aria-hidden="true"></i>
                                 <span>{{ t('nav.add_device') }}</span>
                             </button>
                         </li>
                         {% block top_nav_secondary %}
                         {% block top_nav_create_profile %}
                         {% if session.get('logged_in') and policy_preset_matrix is defined %}
-                        <li class="nav-item d-none d-lg-flex">
+                        <li class="nav-item d-none d-xl-flex">
                             <button type="button" class="btn btn-sm guardian-btn-sage guardian-nav-action-btn"
                                 data-bs-toggle="modal" data-bs-target="#createProfileModal">
-                                <i class="fas fa-user-plus"></i>
+                                <i class="fas fa-user-plus" aria-hidden="true"></i>
                                 <span>{{ t('nav.create_managed_profile') }}</span>
                             </button>
                         </li>
@@ -226,11 +228,11 @@
                         {% block top_nav_extra %}{% endblock %}
                         {% endblock %}
                         {% block top_nav_primary %}{% endblock %}
-                        <li class="nav-item dropdown guardian-nav-actions-menu d-lg-none">
+                        <li class="nav-item dropdown guardian-nav-actions-menu d-xl-none">
                             <button type="button"
                                 class="btn btn-sm btn-outline-secondary guardian-nav-action-btn guardian-nav-actions-trigger"
                                 data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ t('nav.open_actions_menu') }}">
-                                <i class="fas fa-ellipsis-v"></i>
+                                <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
                                 <span class="guardian-nav-actions-trigger-label">{{ t('nav.actions') }}</span>
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end guardian-nav-actions-dropdown shadow border">
@@ -269,8 +271,8 @@
             </div>
 
             <div class="sidebar-wrapper d-flex flex-column justify-content-between">
-                <nav>
-                    <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" role="menu"
+                <nav aria-label="{{ t('nav.main_navigation') }}">
+                    <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview"
                         data-accordion="false">
                         <li class="nav-header guardian-nav-section-header">MAIN</li>
                         <li class="nav-item">
@@ -398,7 +400,7 @@
         </aside>
 
         <!-- Main Content Area -->
-        <main class="app-main">
+        <main class="app-main" id="main-content" tabindex="-1">
             <div class="container-fluid guardian-page-shell px-4 py-4">
                 <div id="session-expiry-banner" class="alert alert-info alert-dismissible shadow-sm mb-3 d-none" role="status">
                     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
@@ -418,13 +420,13 @@
                         role="alert">
                         <div class="d-flex align-items-center gap-2">
                             {% if category == 'success' %}
-                            <i class="fas fa-check-circle text-success fs-5"></i>
+                            <i class="fas fa-check-circle text-success fs-5" aria-hidden="true"></i>
                             {% elif category == 'danger' or category == 'error' %}
-                            <i class="fas fa-exclamation-circle text-danger fs-5"></i>
+                            <i class="fas fa-exclamation-circle text-danger fs-5" aria-hidden="true"></i>
                             {% elif category == 'warning' %}
-                            <i class="fas fa-exclamation-triangle text-warning fs-5"></i>
+                            <i class="fas fa-exclamation-triangle text-warning fs-5" aria-hidden="true"></i>
                             {% else %}
-                            <i class="fas fa-info-circle text-info fs-5"></i>
+                            <i class="fas fa-info-circle text-info fs-5" aria-hidden="true"></i>
                             {% endif %}
                             <span>{{ message }}</span>
                         </div>
@@ -462,8 +464,8 @@
                         <div class="step-node" id="step-node-5">5</div>
                     </div>
 
-                    <div class="text-center mb-3">
-                        <h4 class="fw-bold" id="step-title">{{ t('tpl.base.choose_a_device') }}</h4>
+                    <div class="text-center mb-3" aria-live="polite" aria-atomic="true">
+                        <h4 class="fw-bold" id="step-title" tabindex="-1">{{ t('tpl.base.choose_a_device') }}</h4>
                         <p class="text-muted small" id="step-subtitle">{{ t('tpl.base.pick_the_platform_your_child') }}</p>
                     </div>
 
@@ -471,39 +473,39 @@
                     <div class="wizard-step-panel" id="step-panel-1">
                         <div class="row g-3 justify-content-center">
                             <div class="col-sm-6 col-md-4">
-                                <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('linux')">
-                                    <div class="platform-icon text-primary"><i class="fab fa-linux"></i></div>
+                                <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('linux')">
+                                    <div class="platform-icon text-primary"><i class="fab fa-linux" aria-hidden="true"></i></div>
                                     <h5 class="fw-bold mb-1">{{ t('shell.platform_linux') }}</h5>
                                     <span class="small text-muted">{{ t('shell.platform_linux_hint') }}</span>
-                                </div>
+                                </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('android')">
-                                    <div class="platform-icon text-success"><i class="fab fa-android"></i></div>
-                                    <h5 class="fw-bold mb-1">Android</h5>
+                                <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('android')">
+                                    <div class="platform-icon text-success"><i class="fab fa-android" aria-hidden="true"></i></div>
+                                    <h5 class="fw-bold mb-1">{{ t('shell.platform_android') }}</h5>
                                     <span class="small text-muted">{{ t('shell.platform_android_hint') }}</span>
-                                </div>
+                                </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('windows')">
-                                    <div class="platform-icon text-info"><i class="fab fa-windows"></i></div>
+                                <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('windows')">
+                                    <div class="platform-icon text-info"><i class="fab fa-windows" aria-hidden="true"></i></div>
                                     <h5 class="fw-bold mb-1">{{ t('shell.platform_windows') }}</h5>
                                     <span class="small text-muted">{{ t('shell.platform_windows_hint') }}</span>
-                                </div>
+                                </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                 <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('nintendo')">
-                                     <div class="platform-icon text-warning"><i class="fas fa-gamepad"></i></div>
+                                 <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('nintendo')">
+                                     <div class="platform-icon text-warning"><i class="fas fa-gamepad" aria-hidden="true"></i></div>
                                      <h5 class="fw-bold mb-1">{{ t('shell.platform_nintendo') }}</h5>
                                      <span class="small text-muted">{{ t('shell.platform_nintendo_hint') }}</span>
-                                 </div>
+                                 </button>
                             </div>
                             <div class="col-sm-6 col-md-4">
-                                 <div class="platform-card p-3 text-center h-100" onclick="selectPlatform('xbox')">
-                                     <div class="platform-icon text-danger"><i class="fab fa-xbox"></i></div>
+                                 <button type="button" class="platform-card p-3 text-center h-100" onclick="selectPlatform('xbox')">
+                                     <div class="platform-icon text-danger"><i class="fab fa-xbox" aria-hidden="true"></i></div>
                                      <h5 class="fw-bold mb-1">{{ t('shell.platform_xbox') }}</h5>
-                                     <span class="small text-muted">{{ t('shell.platform_nintendo_hint') }}</span>
-                                 </div>
+                                     <span class="small text-muted">{{ t('shell.platform_xbox_hint') }}</span>
+                                 </button>
                             </div>
                         </div>
                     </div>
@@ -774,7 +776,7 @@
     </div>
 
     <!-- Notification Toast -->
-    <div id="notification-toast" class="notification-toast">
+    <div id="notification-toast" class="notification-toast" role="status" aria-live="polite" aria-atomic="true">
         <div class="toast-content">
             <svg class="toast-icon" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
                 <path
@@ -894,10 +896,18 @@
                     profilePopout.style.width = '17rem';
                 }
 
-                function closeProfilePopout() {
+                function getProfileMenuItems() {
+                    return Array.from(profilePopout.querySelectorAll('[role="menuitem"]'));
+                }
+
+                function closeProfilePopout(returnFocus) {
+                    const wasOpen = !profilePopout.hidden;
                     profilePopout.hidden = true;
                     profileTrigger.setAttribute('aria-expanded', 'false');
                     resetProfilePopoutPosition();
+                    if (wasOpen && returnFocus) {
+                        profileTrigger.focus();
+                    }
                 }
 
                 profileTrigger.addEventListener('click', (event) => {
@@ -908,8 +918,47 @@
                     profileTrigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
                     if (willOpen) {
                         positionProfilePopout();
+                        const firstItem = getProfileMenuItems()[0];
+                        if (firstItem) firstItem.focus();
                     } else {
                         resetProfilePopoutPosition();
+                    }
+                });
+
+                profileTrigger.addEventListener('keydown', (event) => {
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        if (profilePopout.hidden) {
+                            profileTrigger.click();
+                        }
+                        const items = getProfileMenuItems();
+                        const target = event.key === 'ArrowUp' ? items[items.length - 1] : items[0];
+                        if (target) target.focus();
+                    }
+                });
+
+                profilePopout.addEventListener('keydown', (event) => {
+                    const items = getProfileMenuItems();
+                    if (!items.length) return;
+                    const index = items.indexOf(document.activeElement);
+                    if (event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        items[(index + 1 + items.length) % items.length].focus();
+                    } else if (event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        items[(index - 1 + items.length) % items.length].focus();
+                    } else if (event.key === 'Home') {
+                        event.preventDefault();
+                        items[0].focus();
+                    } else if (event.key === 'End') {
+                        event.preventDefault();
+                        items[items.length - 1].focus();
+                    } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeProfilePopout(true);
+                    } else if (event.key === 'Tab') {
+                        closeProfilePopout(false);
                     }
                 });
 
@@ -926,12 +975,12 @@
                     if (profilePopout.contains(event.target) || profileTrigger.contains(event.target)) {
                         return;
                     }
-                    closeProfilePopout();
+                    closeProfilePopout(false);
                 });
 
                 document.addEventListener('keydown', (event) => {
-                    if (event.key === 'Escape') {
-                        closeProfilePopout();
+                    if (event.key === 'Escape' && !profilePopout.hidden) {
+                        closeProfilePopout(profilePopout.contains(document.activeElement));
                     }
                 });
             }
@@ -952,7 +1001,16 @@
 
         function openOnboardingWizard() {
             if (!wizardModal) {
-                wizardModal = new bootstrap.Modal(document.getElementById('onboardingWizardModal'));
+                const modalEl = document.getElementById('onboardingWizardModal');
+                wizardModal = new bootstrap.Modal(modalEl);
+                modalEl.addEventListener('shown.bs.modal', () => {
+                    window.setTimeout(() => {
+                        const titleEl = document.getElementById('step-title');
+                        if (titleEl && modalEl.classList.contains('show')) {
+                            titleEl.focus({ preventScroll: true });
+                        }
+                    }, 0);
+                });
             }
             resetWizard();
             wizardModal.show();
@@ -1028,11 +1086,13 @@
             for (let i = 1; i <= 5; i++) {
                 const node = document.getElementById(`step-node-${i}`);
                 node.className = 'step-node';
+                node.removeAttribute('aria-current');
                 if (i < step) {
                     node.classList.add('completed');
-                    node.innerHTML = '<i class="fas fa-check"></i>';
+                    node.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i>';
                 } else if (i === step) {
                     node.classList.add('active');
+                    node.setAttribute('aria-current', 'step');
                     node.innerHTML = i;
                 } else {
                     node.innerHTML = i;
@@ -1041,32 +1101,40 @@
 
             // Hide all panels
             document.querySelectorAll('.wizard-step-panel').forEach(p => p.classList.add('d-none'));
-            document.getElementById(`step-panel-${step}`).classList.remove('d-none');
+            const stepPanel = document.getElementById(`step-panel-${step}`);
+            stepPanel.classList.remove('d-none');
+            stepPanel.setAttribute('role', 'group');
+            stepPanel.setAttribute('aria-labelledby', 'step-title');
 
             // Update title/subtitle
             const titleEl = document.getElementById('step-title');
             const subtitleEl = document.getElementById('step-subtitle');
 
             if (step === 1) {
-                titleEl.textContent = 'Choose Platform';
-                subtitleEl.textContent = 'Select the hardware type you wish to enroll under Guardian.';
+                titleEl.textContent = {{ t('shell.wizard_step1_title')|tojson }};
+                subtitleEl.textContent = {{ t('shell.wizard_step1_subtitle')|tojson }};
             } else if (step === 2) {
-                titleEl.textContent = 'Setup Instructions';
-                let platformName = 'Linux PC';
-                if (wizardState.platform === 'android') platformName = 'Android Device';
-                else if (wizardState.platform === 'windows') platformName = 'Windows PC';
-                else if (wizardState.platform === 'nintendo') platformName = 'Nintendo Account';
-                else if (wizardState.platform === 'xbox') platformName = 'Xbox Live Account';
-                subtitleEl.textContent = `Follow these steps to configure your ${platformName}.`;
+                titleEl.textContent = {{ t('shell.wizard_step2_title')|tojson }};
+                let platformName = {{ t('shell.platform_linux')|tojson }};
+                if (wizardState.platform === 'android') platformName = {{ t('shell.platform_android')|tojson }};
+                else if (wizardState.platform === 'windows') platformName = {{ t('shell.platform_windows')|tojson }};
+                else if (wizardState.platform === 'nintendo') platformName = {{ t('shell.platform_nintendo')|tojson }};
+                else if (wizardState.platform === 'xbox') platformName = {{ t('shell.platform_xbox')|tojson }};
+                subtitleEl.textContent = {{ t('shell.wizard_step2_subtitle')|tojson }}.replace('{platform}', platformName);
             } else if (step === 3) {
-                titleEl.textContent = 'Detecting Device';
-                subtitleEl.textContent = 'Waiting for your device agent client to make contact with the server.';
+                titleEl.textContent = {{ t('shell.wizard_step3_title')|tojson }};
+                subtitleEl.textContent = {{ t('shell.wizard_step3_subtitle')|tojson }};
             } else if (step === 4) {
-                titleEl.textContent = 'Select Child Profile';
-                subtitleEl.textContent = 'Assign this hardware device to a child profile.';
+                titleEl.textContent = {{ t('shell.wizard_step4_title')|tojson }};
+                subtitleEl.textContent = {{ t('shell.wizard_step4_subtitle')|tojson }};
             } else if (step === 5) {
-                titleEl.textContent = 'Account Mappings';
-                subtitleEl.textContent = 'Map the local hardware accounts to this profile.';
+                titleEl.textContent = {{ t('shell.wizard_step5_title')|tojson }};
+                subtitleEl.textContent = {{ t('shell.wizard_step5_subtitle')|tojson }};
+            }
+
+            const modalEl = document.getElementById('onboardingWizardModal');
+            if (modalEl && modalEl.classList.contains('show') && document.activeElement !== titleEl) {
+                titleEl.focus({ preventScroll: true });
             }
         }
 
