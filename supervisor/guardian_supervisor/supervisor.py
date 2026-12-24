@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -31,7 +32,7 @@ from .security import (
     public_key_b64,
     utc_now,
 )
-from .snapshots import SnapshotStore
+from .snapshots import SnapshotError, SnapshotStore
 from .storage import WorkspacePaths, quota_bytes
 
 # The local supervisor independently refuses to run if the control plane's
@@ -71,6 +72,12 @@ REGISTERED_KEY_ID = 'registered_key_id'
 CRASH_DETAIL = 'Workspace was recovered after an unexpected supervisor exit and left stopped. Use Launch to start it again.'
 GATEWAY_AUDIT_LAST_SEQ = 'gateway_audit_last_seq'
 GATEWAY_SYNC_STATE = 'gateway_sync_state'
+LAST_SCHEDULED_SNAPSHOT_AT = 'last_scheduled_snapshot_at'
+LAST_SCHEDULED_SNAPSHOT_CLOCK = 'last_scheduled_snapshot_clock'
+PENDING_SCHEDULED_SNAPSHOT_JSON = 'pending_scheduled_snapshot_json'
+BACKUP_ACTION_RESULT_PREFIX = 'backup_action_result:'
+BACKUP_ACTIONS_DONE = 'backup_actions_done'
+DEFAULT_BACKUP_POLICY = {'enabled': False, 'interval_minutes': 60, 'keep': 3}
 
 
 class WorkspaceSupervisor:
@@ -157,6 +164,72 @@ class WorkspaceSupervisor:
         workspace = bootstrap.get('workspace')
         if not isinstance(workspace, dict) or workspace.get('public_id') != self.public_id:
             raise BoundaryError('Control plane returned state for a different workspace.')
+        self._backup_policy(bootstrap)
+        self._backup_actions(bootstrap)
+
+    def _backup_policy(self, bootstrap):
+        policy = bootstrap.get('policy')
+        if not isinstance(policy, dict):
+            raise BoundaryError('Control plane did not provide workspace policy.')
+        raw = policy.get('backups')
+        if raw is None:
+            return dict(DEFAULT_BACKUP_POLICY)
+        if not isinstance(raw, dict):
+            raise BoundaryError('Workspace backup policy is invalid.')
+        enabled = raw.get('enabled')
+        interval = raw.get('interval_minutes')
+        keep = raw.get('keep')
+        if not isinstance(enabled, bool):
+            raise BoundaryError('Workspace backup policy enabled flag is invalid.')
+        if isinstance(interval, bool) or not isinstance(interval, int) or not 15 <= interval <= 1440:
+            raise BoundaryError('Workspace backup interval is outside the supported range.')
+        if isinstance(keep, bool) or not isinstance(keep, int) or not 1 <= keep <= 10:
+            raise BoundaryError('Workspace backup retention is outside the supported range.')
+        return {'enabled': enabled, 'interval_minutes': interval, 'keep': keep}
+
+    def _backup_actions(self, bootstrap):
+        raw = bootstrap.get('backup_actions')
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            raise BoundaryError('Control plane returned invalid backup actions.')
+        actions = []
+        seen = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise BoundaryError('Control plane returned an invalid backup action.')
+            action_id = item.get('id')
+            if isinstance(action_id, bool) or not isinstance(action_id, int):
+                raise BoundaryError('Backup action id is invalid.')
+            request_id = item.get('request_id')
+            if (
+                not isinstance(request_id, str)
+                or not request_id.strip()
+                or request_id != request_id.strip()
+                or len(request_id) > 120
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)
+            ):
+                raise BoundaryError('Backup action request id is invalid.')
+            if request_id in seen:
+                raise BoundaryError('Backup action request ids must be unique.')
+            seen.add(request_id)
+            kind = item.get('kind')
+            if kind not in {'backup', 'restore'}:
+                raise BoundaryError('Backup action kind is invalid.')
+            snapshot_file = item.get('snapshot_file')
+            if snapshot_file is not None and not isinstance(snapshot_file, str):
+                raise BoundaryError('Backup action snapshot file is invalid.')
+            note = item.get('note', '')
+            if not isinstance(note, str):
+                raise BoundaryError('Backup action note is invalid.')
+            actions.append({
+                'id': action_id,
+                'request_id': request_id,
+                'kind': kind,
+                'snapshot_file': snapshot_file,
+                'note': note,
+            })
+        return actions
 
     # --------------------------------------------------------------- events
 
@@ -234,13 +307,13 @@ class WorkspaceSupervisor:
 
     # -------------------------------------------------------------- snapshots
 
-    def _snapshot_project(self, bootstrap, reason, *, required=False):
-        import json
-
+    def _snapshot_project(self, bootstrap, reason, *, required=False, keep=3):
         try:
             quota = quota_bytes(bootstrap.get('policy') or {})
             layout = self.paths.layout(self.public_id)
-            info = self.snapshots.create(self.public_id, layout['project'], max_bytes=quota)
+            info = self.snapshots.create(
+                self.public_id, layout['project'], max_bytes=quota, keep=keep,
+            )
         except Exception as exc:  # noqa: BLE001
             detail = f'Project snapshot failed: {exc}'
             try:
@@ -268,6 +341,296 @@ class WorkspaceSupervisor:
             },
         )
         return info
+
+    # ---------------------------------------------------- scheduled snapshots
+
+    def _mark_scheduled_snapshot_checked(self):
+        self.store.set_meta(LAST_SCHEDULED_SNAPSHOT_AT, isoformat_z(utc_now()))
+        try:
+            clock_value = self._clock()
+        except Exception:  # noqa: BLE001 - clock failures must not break snapshots
+            clock_value = None
+        self.store.set_meta(
+            LAST_SCHEDULED_SNAPSHOT_CLOCK,
+            '' if clock_value is None else str(clock_value),
+        )
+
+    def _scheduled_elapsed_seconds(self):
+        raw = self.store.get_meta(LAST_SCHEDULED_SNAPSHOT_AT)
+        if raw is None or not raw.strip():
+            return None
+        raw = raw.strip()
+        wall_elapsed = None
+        clock_elapsed = None
+        raw_is_valid = False
+        try:
+            last = parse_iso_datetime(raw)
+            wall_elapsed = (utc_now() - last).total_seconds()
+            raw_is_valid = True
+        except (TypeError, ValueError):
+            try:
+                last_clock = float(raw)
+                clock_elapsed = self._clock() - last_clock
+                raw_is_valid = True
+            except (TypeError, ValueError):
+                raw_is_valid = False
+        if not raw_is_valid:
+            return None
+        companion = self.store.get_meta(LAST_SCHEDULED_SNAPSHOT_CLOCK)
+        if companion:
+            try:
+                last_clock = float(companion)
+                companion_elapsed = self._clock() - last_clock
+            except (TypeError, ValueError):
+                companion_elapsed = None
+            if companion_elapsed is not None:
+                if clock_elapsed is None:
+                    clock_elapsed = companion_elapsed
+                else:
+                    clock_elapsed = max(clock_elapsed, companion_elapsed)
+        candidates = [value for value in (wall_elapsed, clock_elapsed) if value is not None]
+        if not candidates:
+            return None
+        return max(candidates)
+
+    def _report_scheduled_snapshot(self, payload):
+        try:
+            response = self.api.report_snapshot(payload)
+        except ApiError as exc:
+            if exc.transient:
+                self.log.warning(
+                    'Could not report scheduled snapshot for %s; will retry: %s',
+                    self.public_id, exc,
+                )
+                return False
+            self.log.warning(
+                'Control plane rejected scheduled snapshot for %s: %s',
+                self.public_id, exc,
+            )
+            return True
+        if not isinstance(response, dict) or response.get('success') is False:
+            self.log.warning(
+                'Control plane returned an invalid snapshot response for %s; will retry',
+                self.public_id,
+            )
+            return False
+        return True
+
+    def _maybe_scheduled_snapshot(self, bootstrap):
+        if self._offline:
+            return None
+        policy = self._backup_policy(bootstrap)
+        if not policy['enabled']:
+            return None
+        pending_raw = self.store.get_meta(PENDING_SCHEDULED_SNAPSHOT_JSON)
+        pending = None
+        if pending_raw:
+            try:
+                candidate = json.loads(pending_raw)
+            except (TypeError, ValueError):
+                candidate = None
+            if (
+                isinstance(candidate, dict)
+                and candidate.get('reason') == 'scheduled'
+                and isinstance(candidate.get('snapshot'), dict)
+            ):
+                pending = candidate
+            else:
+                self.store.set_meta(PENDING_SCHEDULED_SNAPSHOT_JSON, '')
+        if pending is not None:
+            if self._report_scheduled_snapshot(pending):
+                self.store.set_meta(PENDING_SCHEDULED_SNAPSHOT_JSON, '')
+                self._mark_scheduled_snapshot_checked()
+                return pending.get('snapshot')
+            return None
+        elapsed = self._scheduled_elapsed_seconds()
+        if elapsed is None:
+            self._mark_scheduled_snapshot_checked()
+            return None
+        interval_seconds = policy['interval_minutes'] * 60
+        if elapsed < interval_seconds:
+            return None
+        info = self._snapshot_project(bootstrap, 'scheduled', keep=policy['keep'])
+        if info is None:
+            # The failure is already audited locally; wait for the next interval
+            # instead of retrying a failing snapshot on every poll.
+            self._mark_scheduled_snapshot_checked()
+            return None
+        payload = {'reason': 'scheduled', 'snapshot': info}
+        self.store.set_meta(
+            PENDING_SCHEDULED_SNAPSHOT_JSON,
+            json.dumps(payload, sort_keys=True),
+        )
+        if self._report_scheduled_snapshot(payload):
+            self.store.set_meta(PENDING_SCHEDULED_SNAPSHOT_JSON, '')
+            self._mark_scheduled_snapshot_checked()
+        return info
+
+    # ------------------------------------------------------ backup actions
+
+    def _backup_result_key(self, request_id):
+        return f'{BACKUP_ACTION_RESULT_PREFIX}{request_id}'
+
+    def _load_backup_action_result(self, request_id):
+        raw = self.store.get_meta(self._backup_result_key(request_id))
+        if not raw:
+            return None
+        try:
+            result = json.loads(raw)
+        except (TypeError, ValueError):
+            result = None
+        if (
+            not isinstance(result, dict)
+            or result.get('status') not in {'applied', 'failed'}
+            or not isinstance(result.get('detail', ''), str)
+        ):
+            self.store.set_meta(self._backup_result_key(request_id), '')
+            return None
+        return result
+
+    def _load_done_backup_actions(self):
+        raw = self.store.get_meta(BACKUP_ACTIONS_DONE)
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(parsed, list):
+            return []
+        return [item for item in parsed if isinstance(item, str)]
+
+    def _save_done_backup_actions(self, done):
+        if done:
+            self.store.set_meta(BACKUP_ACTIONS_DONE, json.dumps(sorted(set(done))))
+        else:
+            self.store.set_meta(BACKUP_ACTIONS_DONE, '')
+
+    def _complete_backup_action(self, request_id, result):
+        payload = {
+            'status': result['status'],
+            'detail': result.get('detail') or '',
+        }
+        if isinstance(result.get('snapshot'), dict):
+            payload['snapshot'] = result['snapshot']
+        try:
+            response = self.api.complete_backup_action(request_id, payload)
+        except ApiError as exc:
+            if exc.status == 409:
+                self.log.info(
+                    'Backup action %s was already completed: %s', request_id, exc,
+                )
+                self.store.set_meta(self._backup_result_key(request_id), '')
+                return 'done'
+            if exc.transient:
+                self.log.warning(
+                    'Could not report result for backup action %s; will retry: %s',
+                    request_id, exc,
+                )
+                return 'retry'
+            self.log.warning(
+                'Control plane rejected result for backup action %s: %s',
+                request_id, exc,
+            )
+            return 'retry'
+        if not isinstance(response, dict) or response.get('success') is False:
+            self.log.warning(
+                'Control plane returned an invalid response for backup action %s; will retry',
+                request_id,
+            )
+            return 'retry'
+        self.store.set_meta(self._backup_result_key(request_id), '')
+        return 'done'
+
+    def _execute_backup_action(self, action, bootstrap, policy):
+        if action['kind'] == 'backup':
+            info = self._snapshot_project(bootstrap, 'manual', keep=policy['keep'])
+            if info is None:
+                return {'status': 'failed', 'detail': 'Backup snapshot could not be created.'}
+            return {
+                'status': 'applied',
+                'detail': 'Backup snapshot created.',
+                'snapshot': info,
+            }
+        snapshot_file = action.get('snapshot_file')
+        try:
+            if not isinstance(snapshot_file, str) or not snapshot_file:
+                raise SnapshotError('Restore snapshot filename is invalid.')
+            path = self.snapshots.find(self.public_id, snapshot_file)
+            status = self.runtime.status(self.public_id)
+            if status in {'running', 'paused'}:
+                self.runtime.stop(self.public_id)
+            workspace_dir = self.paths.workspace_dir(self.public_id)
+            restored = self.snapshots.restore(
+                self.public_id, workspace_dir, snapshot_path=path,
+            )
+        except Exception as exc:  # noqa: BLE001 - report failure instead of crashing tick
+            detail = f'Project restore failed: {exc}'
+            try:
+                self._append_event(
+                    'restore', 'failed', detail=detail, bootstrap=bootstrap,
+                    data={
+                        'reason': 'manual_restore',
+                        'snapshot_file': snapshot_file if isinstance(snapshot_file, str) else None,
+                        'request_id': action['request_id'],
+                        'error_type': type(exc).__name__,
+                    },
+                    event_type='snapshot',
+                )
+            except SupervisorError:
+                self.log.exception('Could not audit failed project restore')
+            return {'status': 'failed', 'detail': detail[:500]}
+        self._clear_restart_block()
+        self._clear_session_start()
+        detail = 'Project files restored from snapshot.'
+        try:
+            self._append_event(
+                'restore', 'applied', detail=detail, bootstrap=bootstrap,
+                data={
+                    'reason': 'manual_restore',
+                    'snapshot_file': restored.get('snapshot') or snapshot_file,
+                    'files': restored.get('files'),
+                    'bytes': restored.get('bytes'),
+                    'request_id': action['request_id'],
+                },
+                event_type='snapshot',
+            )
+        except SupervisorError:
+            self.log.exception('Could not audit applied project restore')
+        return {'status': 'applied', 'detail': detail}
+
+    def _process_backup_actions(self, bootstrap):
+        actions = self._backup_actions(bootstrap)
+        done = self._load_done_backup_actions()
+        if not actions:
+            if done:
+                self._save_done_backup_actions([])
+            return 0
+        active_ids = {action['request_id'] for action in actions}
+        pruned_done = [request_id for request_id in done if request_id in active_ids]
+        if pruned_done != done:
+            done = pruned_done
+            self._save_done_backup_actions(done)
+        policy = self._backup_policy(bootstrap)
+        processed = 0
+        for action in actions:
+            request_id = action['request_id']
+            if request_id in done:
+                continue
+            result = self._load_backup_action_result(request_id)
+            if result is None:
+                result = self._execute_backup_action(action, bootstrap, policy)
+                self.store.set_meta(
+                    self._backup_result_key(request_id),
+                    json.dumps(result, sort_keys=True),
+                )
+            outcome = self._complete_backup_action(request_id, result)
+            if outcome == 'done':
+                if request_id not in done:
+                    done.append(request_id)
+                    self._save_done_backup_actions(done)
+                processed += 1
+        return processed
 
     # -------------------------------------------------------------- actions
 
@@ -448,6 +811,7 @@ class WorkspaceSupervisor:
                 limited = self._enforce_running_limits(bootstrap)
                 if limited is not None:
                     return limited
+                self._maybe_scheduled_snapshot(bootstrap)
                 return {'state': 'running', 'detail': 'Workspace is running.', 'ack_revision': None, 'failure_key': None}
             blocked_revision = self.store.get_meta(RESTART_BLOCK_REVISION)
             if blocked_revision:
@@ -678,6 +1042,12 @@ class WorkspaceSupervisor:
                         'Gateway sync failed while applying a shutdown action for %s: %s',
                         self.public_id, detail,
                     )
+        if (
+            not self._offline
+            and pending_action != 'delete'
+            and desired_state != 'deleted'
+        ):
+            self._process_backup_actions(bootstrap)
         failure_key = (revision, desired_state, pending_action)
         flushed = 0
         try:

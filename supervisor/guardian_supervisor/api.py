@@ -115,6 +115,13 @@ class WorkspaceApiClient:
     def submit_package_report(self, report):
         return self._request('POST', '/package-reports', report)
 
+    def report_snapshot(self, payload):
+        return self._request('POST', '/snapshots', payload)
+
+    def complete_backup_action(self, request_id, payload):
+        ref = urllib.parse.quote(str(request_id), safe='')
+        return self._request('POST', f'/backup-actions/{ref}/complete', payload)
+
     def get_network_grants(self):
         return self._request('GET', '/network-grants')['grants']
 

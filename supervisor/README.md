@@ -33,6 +33,10 @@ It cannot send commands, environment variables, mounts or image URLs.
   running container, restores a missing project from the latest snapshot where
   available, records a `workspace.crash_recovery` event and leaves the
   workspace stopped until a parent requests a new launch.
+- Supports `policy.backups` scheduled snapshots and parent-triggered
+  `backup_actions` from the bootstrap record for manual backup and project
+  restore, reporting snapshot metadata and action completion back to the
+  control plane with retry-safe local tracking.
 - Writes lifecycle intent/result events to a local SQLite queue, signs
   hash-chained batches with Ed25519 and submits them to the control plane. A
   failed upload leaves the queue intact and retries with the same deterministic
@@ -48,6 +52,50 @@ It cannot send commands, environment variables, mounts or image URLs.
   running, the supervisor stops the workspace, records a `gateway_sync`
   failure event, and holds until the gateway returns. Stop/pause/delete
   actions still proceed.
+
+## Scheduled snapshots and parent-triggered backup/restore
+
+Workspace policy may include a `backups` object:
+
+```json
+{"enabled": true, "interval_minutes": 15, "keep": 3}
+```
+
+`interval_minutes` must be 15–1440 and `keep` 1–10. A missing `backups` object
+means scheduled snapshots are disabled. A malformed object fails closed with
+`BoundaryError` instead of guessing a policy.
+
+When enabled, the first running reconcile records a baseline timestamp without
+snapshotting immediately. Subsequent running reconciles create a snapshot once
+the interval has elapsed, prune older local snapshots down to `keep`, and report
+the snapshot metadata through `POST /snapshots`. If that report fails
+transiently, the pending payload is stored locally and retried on the next tick
+before any new snapshot is taken. The schedule is tick-based on the supervisor
+polling interval, not a separate timer or cron job.
+
+The bootstrap record may also contain pending `backup_actions` entries
+(`backup` or `restore`). On each online tick (unless the workspace is being
+deleted), the supervisor processes them:
+
+- `backup` creates a local manual project snapshot and completes the action as
+  `applied` with the snapshot metadata.
+- `restore` accepts only a plain snapshot filename, resolves it inside the
+  workspace snapshot directory, stops a running or paused container, restores
+  the `project` directory atomically from that snapshot, clears the local
+  restart block/session start so a desired-running workspace can relaunch, and
+  completes the action as `applied` or `failed`. Restore success and failure are
+  recorded as local `snapshot` events with action `restore`.
+
+Local results are cached per request id before completion is reported, so a
+transient completion failure retries the same result without re-running the
+snapshot or restore. An HTTP 409 conflict (already completed) is treated as
+done. Actions are skipped while the control plane is unreachable offline.
+
+Honest limitations: snapshots are still local gzip tar files in the
+supervisor's state directory. There is no off-device, encrypted, replicated or
+user-facing export copy yet. Restore covers project files only; the environment
+directory and container image state are not snapshotted or restored. The
+schedule only advances when the supervisor is running and polling.
 
 ## Explicit limitations of this increment
 
@@ -68,9 +116,9 @@ Do **not** describe this as complete isolation or as making a workspace "safe".
   verification of the image blobs/registry provenance itself remains a build
   pipeline gate, not a supervisor responsibility.
 - Disk usage and session time are checked on each supervisor polling cycle,
-  not by a kernel quota or timer. Snapshot capture/restore exists as a safe
-  local foundation, but scheduled snapshot policy and user-facing export are
-  not implemented yet.
+  not by a kernel quota or timer. Scheduled snapshots are also tick-based on
+  that poll and remain local-only; off-device encrypted backup and user-facing
+  export are not implemented yet.
 - Package reports and review requests can be submitted through the loopback
   services (`guardian-package-gate`, `guardian-review-runner`,
   `guardian-transfer`, `guardian-viewer`) or `scripts/workspace_simulator.py`;

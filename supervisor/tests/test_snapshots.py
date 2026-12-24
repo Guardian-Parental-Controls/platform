@@ -95,3 +95,39 @@ def test_snapshot_rejects_bad_limits_and_unsafe_archives(tmp_path):
     malicious_tar(outside, add_traversal)
     with pytest.raises(SnapshotError):
         store.restore(WS_ID, workspace, outside)
+
+
+def test_snapshot_find_and_list_validate_workspace_store(tmp_path):
+    workspace = tmp_path / 'workspaces' / WS_ID
+    project = workspace / 'project'
+    project.mkdir(parents=True)
+    (project / 'data.txt').write_text('one')
+    store = SnapshotStore(tmp_path / 'state')
+    first = store.create(WS_ID, project, max_bytes=1024 * 1024, keep=5)
+    (project / 'data.txt').write_text('two')
+    second = store.create(WS_ID, project, max_bytes=1024 * 1024, keep=5)
+
+    listed = store.list(WS_ID)
+    assert [path.name for path in listed] == sorted([first['file'], second['file']])
+    found = store.find(WS_ID, first['file'])
+    assert found == store.root / WS_ID / first['file']
+    assert found.is_file()
+
+    with pytest.raises(SnapshotError):
+        store.find(WS_ID, 'missing.tar.gz')
+    with pytest.raises(SnapshotError):
+        store.find(WS_ID, '../escape.tar.gz')
+    with pytest.raises(SnapshotError):
+        store.find(WS_ID, '/etc/passwd')
+    with pytest.raises(SnapshotError):
+        store.find(WS_ID, '')
+    with pytest.raises(SnapshotError):
+        store.find('bad-id', first['file'])
+
+    directory = tmp_path / 'state' / 'snapshots' / WS_ID
+    outside = tmp_path / 'outside.tar.gz'
+    outside.write_bytes(b'not a snapshot')
+    os.symlink(outside, directory / 'link.tar.gz')
+    with pytest.raises(SnapshotError):
+        store.find(WS_ID, 'link.tar.gz')
+    assert not any(path.name == 'link.tar.gz' for path in store.list(WS_ID))

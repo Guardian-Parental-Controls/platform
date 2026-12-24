@@ -140,3 +140,83 @@ def test_api_client_review_package_and_grant_helpers():
     assert client.get_audit(limit=5, event_type='package')['append_only'] is True
     assert all(call[2] == 'Bearer gws_sup_token' for call in opener.calls)
     assert any(call[1].endswith('/reviews/req%2F1') for call in opener.calls)
+
+
+def test_api_client_report_snapshot_posts_payload():
+    response_payload = {
+        'success': True,
+        'snapshot': {'file': '20260101T000000000000Z-abc123.tar.gz', 'sha256': 'a' * 64},
+        'duplicate': False,
+    }
+    opener = FakeOpener(FakeResponse(200, response_payload))
+    client = make_client(opener)
+    payload = {
+        'reason': 'scheduled',
+        'snapshot': {
+            'file': '20260101T000000000000Z-abc123.tar.gz',
+            'sha256': 'a' * 64,
+            'bytes': 10,
+            'source_bytes': 20,
+            'files': 1,
+            'created_at': '2026-01-01T00:00:00Z',
+        },
+    }
+    result = client.report_snapshot(payload)
+    assert result == response_payload
+    request, timeout = opener.calls[0]
+    assert request.full_url == (
+        f'http://127.0.0.1:5000/api/workspaces/supervisor/{WS_ID}/snapshots'
+    )
+    assert request.method == 'POST'
+    assert request.get_header('Authorization') == 'Bearer gws_sup_token'
+    assert request.get_header('Content-type') == 'application/json'
+    assert json.loads(request.data.decode('utf-8')) == payload
+    assert timeout == 15
+
+
+def test_api_client_complete_backup_action_posts_and_quotes_request_id():
+    response_payload = {
+        'success': True,
+        'action': {'id': 4, 'request_id': 'bak_req/1', 'kind': 'backup', 'status': 'complete'},
+    }
+    opener = FakeOpener(FakeResponse(200, response_payload))
+    client = make_client(opener)
+    payload = {
+        'status': 'applied',
+        'detail': 'Backup snapshot created.',
+        'snapshot': {
+            'file': 'snap.tar.gz',
+            'sha256': 'b' * 64,
+            'bytes': 10,
+            'source_bytes': 20,
+            'files': 1,
+            'created_at': '2026-01-01T00:00:00Z',
+        },
+    }
+    result = client.complete_backup_action('bak_req/1', payload)
+    assert result == response_payload
+    request, _timeout = opener.calls[0]
+    assert request.full_url == (
+        f'http://127.0.0.1:5000/api/workspaces/supervisor/{WS_ID}'
+        '/backup-actions/bak_req%2F1/complete'
+    )
+    assert request.method == 'POST'
+    assert request.get_header('Authorization') == 'Bearer gws_sup_token'
+    assert request.get_header('Content-type') == 'application/json'
+    assert json.loads(request.data.decode('utf-8')) == payload
+
+
+def test_api_client_backup_action_conflict_is_non_transient_error():
+    body = io.BytesIO(json.dumps({
+        'success': False, 'code': 'backup_action_not_pending',
+        'message': 'Backup action is not pending.',
+    }).encode())
+    error = urllib.error.HTTPError(
+        'http://127.0.0.1:5000/x', 409, 'Conflict', {}, body,
+    )
+    client = make_client(FakeOpener(error))
+    with pytest.raises(ApiError) as captured:
+        client.complete_backup_action('bak_1', {'status': 'applied', 'detail': 'done'})
+    assert captured.value.status == 409
+    assert captured.value.code == 'backup_action_not_pending'
+    assert captured.value.transient is False

@@ -174,6 +174,59 @@ class SnapshotStore:
         snapshots = sorted(directory.glob('*.tar.gz'), key=lambda item: item.name)
         return snapshots[-1] if snapshots else None
 
+    def list(self, public_id):
+        if not isinstance(public_id, str) or not PUBLIC_ID_PATTERN.match(public_id):
+            raise SnapshotError('Invalid workspace id for snapshot.')
+        if self.root.is_symlink():
+            raise SnapshotError('Snapshot directory must not be a symlink.')
+        directory = self.root / public_id
+        if directory.is_symlink():
+            raise SnapshotError('Workspace snapshot directory must not be a symlink.')
+        if not directory.is_dir():
+            return []
+        snapshots = []
+        for item in sorted(directory.glob('*.tar.gz'), key=lambda entry: entry.name):
+            if item.is_symlink():
+                continue
+            try:
+                info = item.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                snapshots.append(item)
+        return snapshots
+
+    def find(self, public_id, file_name):
+        if not isinstance(file_name, str) or not file_name:
+            raise SnapshotError('Invalid snapshot filename.')
+        if (
+            '/' in file_name
+            or '\\' in file_name
+            or file_name in {'.', '..'}
+            or '\x00' in file_name
+            or Path(file_name).name != file_name
+        ):
+            raise SnapshotError('Invalid snapshot filename.')
+        if self.root.is_symlink():
+            raise SnapshotError('Snapshot directory must not be a symlink.')
+        path = self._snapshot_path(public_id, file_name)
+        directory = self.root / public_id
+        if directory.is_symlink():
+            raise SnapshotError('Workspace snapshot directory must not be a symlink.')
+        if not directory.is_dir():
+            raise SnapshotError('Snapshot file is missing.')
+        try:
+            info = path.lstat()
+        except OSError as exc:
+            raise SnapshotError('Snapshot file is missing.') from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise SnapshotError('Snapshot file must be a regular file.')
+        if path.is_symlink():
+            raise SnapshotError('Snapshot file must not be a symlink.')
+        if path.resolve().parent != directory.resolve():
+            raise SnapshotError('Snapshot path is outside the workspace snapshot store.')
+        return path
+
     def restore(self, public_id, workspace_dir, snapshot_path=None):
         """Replace project directory atomically from a validated snapshot."""
         workspace_dir = Path(workspace_dir)
